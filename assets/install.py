@@ -1,28 +1,31 @@
+"""Generate both installer panels at double resolution on macOS."""
 from PIL import Image,ImageDraw,ImageFont
-f='/System/Library/Fonts/Supplemental/Arial'
-bg='#F4F5FC'
-ink='#2B2829'
-blue='#5955C7'
-def text(x,y,s,size=15,bold=False,c=ink):
-    d.text((x*2,y*2),s,fill=c,font=ImageFont.truetype(f+(' Bold' if bold else '')+'.ttf',size*2),anchor='mm')
-def tile(x,y,w,h,r=14,color='#FFFFFF'):
-    d.rounded_rectangle((2*x,2*y,2*(x+w),2*(y+h)),2*r,color)
-def logo(x,y,size):
+ink='#302F42'
+muted='#625F78'
+accent='#7167C8'
+paper='#F6F5FB'
+def text(x,y,s,size=15,weight='Medium',color=ink):
+    f=ImageFont.truetype('/System/Library/Fonts/SFNSRounded.ttf',size*2)
+    f.set_variation_by_name(weight)
+    d.text((x*2,y*2),s,fill=color,font=f,anchor='mm')
+def canvas(w,h,bg):
+    global img,d
+    img=Image.new('RGB',(w*2,h*2),bg)
+    d=ImageDraw.Draw(img)
+def save(file):
+    img.resize((img.width//2,img.height//2),Image.Resampling.LANCZOS).save(file)
+def logo(cx,cy,size):
     im=Image.open('assets/icon.png').resize((2*size,2*size),Image.Resampling.LANCZOS)
-    img.paste(im,(2*x,2*y),im)
-img=Image.new('RGB',(328,628),bg);d=ImageDraw.Draw(img)
-logo(42,35,80);text(82,140,'keyflip',25,True)
-for x in [16,86]:
-    tile(x,198,62,43,9,'#DADCF0')
-    tile(x,195,62,42,9)
-    text(x+31,217,'Shift',15,True)
-text(82,277,'RU    /    EN',13,True,blue)
-img.resize((164,314),Image.Resampling.LANCZOS).save('assets/banner.bmp')
-img=Image.new('RGB',(1120,680),bg);d=ImageDraw.Draw(img)
-text(280,44,'keyflip',28,True)
-text(280,79,'Перетащите keyflip в папку «Программы»',16,False,'#686264')
-tile(32,108,496,158,24)
-d.line((506,358,612,358),blue,6)
-d.line([(582,328),(612,358),(582,388)],blue,6)
-text(280,301,'Двойной Shift меняет раскладку. Ещё два — отменяют.',14,False,'#686264')
-img.resize((560,340),Image.Resampling.LANCZOS).save('assets/install.png')
+    img.paste(im,(2*cx-size,2*cy-size),im)
+canvas(164,314,paper)
+logo(82,124,80)
+text(82,186,'keyflip',26,'Semibold')
+save('assets/banner.bmp')
+canvas(560,340,paper)
+text(280,43,'keyflip',25,'Semibold')
+text(280,78,'перетащите keyflip в папку «программы»',16,'Medium',muted)
+d.rounded_rectangle((56,218,1064,528),46,'white')
+d.line((520,355,598,355),accent,5)
+d.line([(578,335),(598,355),(578,375)],accent,5)
+text(280,301,'shift дважды — исправить. ещё дважды — вернуть.',15,'Medium',muted)
+save('assets/install.png')

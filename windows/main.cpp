@@ -174,7 +174,7 @@ static void notifyIcon(DWORD op){
 
  tray.cbSize=sizeof(tray);tray.hWnd=window;tray.uID=1;tray.uFlags=NIF_ICON|NIF_TIP|NIF_MESSAGE;tray.uCallbackMessage=iconMsg;
  tray.hIcon=(HICON)LoadImageW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW((light?4:2)+int(paused)),IMAGE_ICON,px(16),px(16),LR_SHARED);
- lstrcpyW(tray.szTip,paused?L"keyflip · Пауза":L"keyflip · Shift × 2");
+ lstrcpyW(tray.szTip,paused?L"keyflip · выключено":L"keyflip · включено");
  Shell_NotifyIconW(op,&tray);
 }
 static void pauseApp(HWND){
@@ -193,7 +193,7 @@ static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
   if(lp==WM_LBUTTONUP)pauseApp(w);
   if(lp==WM_RBUTTONUP){
    POINT p;GetCursorPos(&p);HMENU menu=CreatePopupMenu();
-   AppendMenuW(menu,0,2,paused?L"Продолжить":L"На паузу");AppendMenuW(menu,0,3,L"Выйти");
+   AppendMenuW(menu,0,2,paused?L"включить":L"выключить");AppendMenuW(menu,0,3,L"выйти");
    SetForegroundWindow(w);int cmd=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,w,nullptr);DestroyMenu(menu);
    if(cmd==2)pauseApp(w);if(cmd==3)DestroyWindow(w);
   }return 0;
@@ -218,7 +218,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR args,int){
  window=CreateWindowExW(WS_EX_TOOLWINDOW,name,L"keyflip",WS_POPUP,0,0,0,0,nullptr,nullptr,inst,nullptr);
  if(!window)return 1;
  keyboard=SetWindowsHookExW(WH_KEYBOARD_LL,hook,inst,0);
- if(!keyboard){MessageBoxW(window,L"Не удалось подключить клавиатуру.",L"keyflip",MB_ICONERROR);return 2;}
+ if(!keyboard){MessageBoxW(window,L"не удалось подключить клавиатуру.",L"keyflip",MB_ICONERROR);return 2;}
  notifyIcon(NIM_ADD);
  MSG msg;while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
  return 0;

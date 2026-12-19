@@ -126,8 +126,9 @@ static bool change(){
 @end
 @implementation KeyFlip
 -(void)drawIcon {
-    self.item.button.image=self.icons[self.paused||!AXIsProcessTrusted()?1:0];
-    self.item.button.toolTip=self.paused?@"keyflip · Выключено":@"keyflip · Включено";
+    BOOL allowed=AXIsProcessTrusted();
+    self.item.button.image=self.icons[self.paused||!allowed?1:0];
+    self.item.button.toolTip=!allowed?@"keyflip · разрешить универсальный доступ":self.paused?@"keyflip · выключено":@"keyflip · включено";
     [self.item.button setAccessibilityLabel:self.item.button.toolTip];
 }
 -(void)attach {
@@ -145,7 +146,7 @@ static bool change(){
 -(void)clicked:(id)sender {
     if(NSApp.currentEvent.type==NSEventTypeRightMouseUp||(NSApp.currentEvent.modifierFlags&NSEventModifierFlagControl)){
         NSMenu *menu=[NSMenu new];
-        [menu addItemWithTitle:@"Завершить keyflip" action:@selector(terminate:) keyEquivalent:@""];
+        [menu addItemWithTitle:@"завершить keyflip" action:@selector(terminate:) keyEquivalent:@""];
         [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,-3) inView:self.item.button];return;
     }
     if(!AXIsProcessTrusted()){
@@ -170,7 +171,6 @@ static bool change(){
         [SMAppService.mainAppService registerAndReturnError:nil];
     if(AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString*)kAXTrustedCheckOptionPrompt:@YES}))[self attach];
     else{
-        [self drawIcon];self.item.button.toolTip=@"keyflip · Разрешить универсальный доступ";
         [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *t){
             if(AXIsProcessTrusted()){[self attach];[self drawIcon];[t invalidate];}
         }];

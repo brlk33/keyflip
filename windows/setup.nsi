@@ -10,32 +10,68 @@ UninstallIcon "..\assets\icon.ico"
 !define MUI_ICON "..\assets\icon.ico"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "..\assets\banner.bmp"
 !define MUI_WELCOMEFINISHPAGE_BITMAP_NOSTRETCH
-!define MUI_BGCOLOR "F4F5FC"
-!define MUI_TEXTCOLOR "2B2829"
-!define MUI_WELCOMEPAGE_TITLE "keyflip"
-!define MUI_WELCOMEPAGE_TEXT "Два нажатия Shift меняют раскладку слова или фразы. Выделите текст, чтобы выбрать фрагмент вручную.$\r$\n$\r$\nПередумали? Снова дважды нажмите Shift.$\r$\n$\r$\nkeyflip запустится при входе в Windows. Один щелчок по значку «a» в трее включает или выключает переключение."
+Caption "keyflip"
+UninstallCaption "keyflip"
+BrandingText " "
+ShowInstDetails nevershow
+ShowUninstDetails nevershow
+!define MUI_BGCOLOR "F6F5FB"
+!define MUI_TEXTCOLOR "302F42"
+!define MUI_WELCOMEPAGE_TITLE "дважды нажмите shift"
+!define MUI_WELCOMEPAGE_TEXT "набрали «ghbdtn»? два нажатия — и получится «привет».$\r$\n$\r$\nвыделите фразу, чтобы исправить только её. нажмите shift ещё дважды, чтобы вернуть исходный текст.$\r$\n$\r$\nkeyflip будет запускаться при входе в windows."
 !insertmacro MUI_PAGE_WELCOME
-!define MUI_FINISHPAGE_TITLE "Готово"
-!define MUI_FINISHPAGE_TEXT "Ищите букву «a» в трее рядом с часами.$\r$\n$\r$\nКурсор рядом с буквой — включено. Перечёркнутая буква — выключено."
-!define MUI_ABORTWARNING
-!define MUI_FINISHPAGE_RUN "$INSTDIR\keyflip.exe"
+!define MUI_PAGE_HEADER_TEXT "установка keyflip"
+!define MUI_PAGE_HEADER_SUBTEXT "копируем файлы"
+!define MUI_INSTFILESPAGE_FINISHHEADER_TEXT "готово"
+!define MUI_INSTFILESPAGE_FINISHHEADER_SUBTEXT "keyflip установлен"
+!define MUI_INSTFILESPAGE_ABORTHEADER_TEXT "установка прервана"
+!define MUI_INSTFILESPAGE_ABORTHEADER_SUBTEXT "попробуйте ещё раз"
 !insertmacro MUI_PAGE_INSTFILES
+!undef MUI_INSTFILESPAGE_ABORTHEADER_TEXT
+!undef MUI_INSTFILESPAGE_ABORTHEADER_SUBTEXT
+!define MUI_FINISHPAGE_TITLE "готово"
+!define MUI_FINISHPAGE_TEXT "ищите «k» рядом с часами.$\r$\n$\r$\nщелчок по значку ставит keyflip на паузу. ещё один — включает снова."
+!define MUI_FINISHPAGE_TEXT_LARGE
+!define MUI_FINISHPAGE_RUN "$INSTDIR\keyflip.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "запустить keyflip"
+!define MUI_FINISHPAGE_BUTTON "закрыть"
 !insertmacro MUI_PAGE_FINISH
+!define MUI_PAGE_HEADER_TEXT "удалить keyflip?"
+!define MUI_PAGE_HEADER_SUBTEXT "программа больше не будет запускаться при входе"
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "закройте keyflip через меню в трее и нажмите «удалить»."
+!define MUI_UNCONFIRMPAGE_TEXT_LOCATION "папка программы"
 !insertmacro MUI_UNPAGE_CONFIRM
+!define MUI_PAGE_HEADER_TEXT "удаление keyflip"
+!define MUI_PAGE_HEADER_SUBTEXT "удаляем файлы"
+!define MUI_INSTFILESPAGE_FINISHHEADER_TEXT "готово"
+!define MUI_INSTFILESPAGE_FINISHHEADER_SUBTEXT "keyflip удалён"
+!define MUI_INSTFILESPAGE_ABORTHEADER_TEXT "удаление прервано"
+!define MUI_INSTFILESPAGE_ABORTHEADER_SUBTEXT "попробуйте ещё раз"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Russian"
-!insertmacro MUI_LANGUAGE "English"
+LangString ^InstallBtn ${LANG_RUSSIAN} "установить"
+LangString ^NextBtn ${LANG_RUSSIAN} "далее"
+LangString ^BackBtn ${LANG_RUSSIAN} "назад"
+LangString ^CancelBtn ${LANG_RUSSIAN} "отмена"
+LangString ^UninstallBtn ${LANG_RUSSIAN} "удалить"
+LangString ^CloseBtn ${LANG_RUSSIAN} "закрыть"
+LangString ^Completed ${LANG_RUSSIAN} "готово"
+LangString ^ConfirmSubCaption ${LANG_RUSSIAN} " — удаление"
+LangString ^InstallingSubCaption ${LANG_RUSSIAN} " — установка"
+LangString ^CompletedSubCaption ${LANG_RUSSIAN} " — готово"
+LangString ^UninstallingSubCaption ${LANG_RUSSIAN} " — удаление"
+LangString ^UnCompletedSubCaption ${LANG_RUSSIAN} " — готово"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\keyflip"
 Function .onInit
   ${IfNot} ${RunningX64}
-    MessageBox MB_ICONSTOP "keyflip requires 64-bit Windows."
+    MessageBox MB_ICONSTOP "для keyflip нужна 64-разрядная версия windows."
     Abort
   ${EndIf}
 FunctionEnd
 !macro CheckRunning
   FindWindow $0 "KeyFlipWindowV1"
   ${If} $0 != 0
-    MessageBox MB_ICONEXCLAMATION "Закройте keyflip через меню в трее и повторите попытку." /SD IDOK
+    MessageBox MB_ICONEXCLAMATION "закройте keyflip через меню в трее и повторите попытку." /SD IDOK
     Abort
   ${EndIf}
 !macroend
@@ -49,7 +85,7 @@ Section
   CreateShortcut "$SMSTARTUP\keyflip.lnk" "$INSTDIR\keyflip.exe" "--background"
   WriteRegStr HKCU "${KEY}" "DisplayName" "keyflip"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\keyflip.exe"
-  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.0.0"
+  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.0.1"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
 Section "Uninstall"

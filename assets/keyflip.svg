@@ -1,6 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-<defs><linearGradient id="t" x1="0%" y1="0%" x2="85%" y2="100%"><stop stop-color="#93adff"/><stop offset="1" stop-color="#6661d9"/></linearGradient></defs>
-<rect x="28" y="28" width="968" height="968" rx="270" fill="url(#t)"/>
-<path fill="white" fill-rule="evenodd" d="M225 440C240 273 629 244 629 468V707Q629 733 603 733H547Q521 733 521 707V683C447 786 205 771 205 615C205 477 362 477 516 473C526 370 364 372 342 440Q338 455 319 455H243Q224 455 225 440ZM516 546C410 548 319 544 319 611C319 700 516 675 516 576Z"/>
-<path fill="none" stroke="#e0eaff" stroke-width="66" stroke-linecap="round" d="M718 258H835M776 258V739M718 739H835"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 112 112">
+  <path fill="none" stroke="#7c73d6" stroke-width="16" stroke-linecap="round"
+        stroke-linejoin="round" d="M29 20V91M76 39L29 74M51 60C63 74 69 91 85 91"/>
 </svg>
