@@ -169,7 +169,7 @@ static LRESULT CALLBACK hook(int n,WPARAM msg,LPARAM data){
  return CallNextHookEx(keyboard,n,msg,data);
 }
 static void notifyIcon(DWORD op){
- DWORD light=1,sz=sizeof(light);
+ DWORD light=0,sz=sizeof(light);
  RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",L"SystemUsesLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&sz);
 
  tray.cbSize=sizeof(tray);tray.hWnd=window;tray.uID=1;tray.uFlags=NIF_ICON|NIF_TIP|NIF_MESSAGE;tray.uCallbackMessage=iconMsg;
@@ -184,7 +184,7 @@ static void pauseApp(HWND){
 static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
  if(msg==restartMsg&&msg){notifyIcon(NIM_ADD);return 0;}
  switch(msg){
- case WM_SETTINGCHANGE:notifyIcon(NIM_MODIFY);return 0;
+ case WM_THEMECHANGED:case WM_SETTINGCHANGE:notifyIcon(NIM_MODIFY);return 0;
 
  case WM_QUERYENDSESSION:return TRUE;
  case WM_DESTROY:Shell_NotifyIconW(NIM_DELETE,&tray);UnhookWindowsHookEx(keyboard);PostQuitMessage(0);return 0;

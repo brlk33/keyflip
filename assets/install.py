@@ -1,12 +1,12 @@
 """Generate both installer panels at double resolution on macOS."""
 from PIL import Image,ImageDraw,ImageFont
-ink='#302F42'
-muted='#625F78'
-accent='#7167C8'
-paper='#F6F5FB'
+ink='#202020'
+muted='#5E5E5E'
+accent='#626262'
+paper='#F8F8F7'
 def text(x,y,s,size=15,weight='Medium',color=ink):
-    f=ImageFont.truetype('/System/Library/Fonts/SFNSRounded.ttf',size*2)
-    f.set_variation_by_name(weight)
+    f=ImageFont.truetype('/System/Library/Fonts/SFNS.ttf',size*2)
+    f.set_variation_by_axes([100,17,400,600 if weight=='Semibold' else 400])
     d.text((x*2,y*2),s,fill=color,font=f,anchor='mm')
 def canvas(w,h,bg):
     global img,d
@@ -18,8 +18,8 @@ def logo(cx,cy,size):
     im=Image.open('assets/icon.png').resize((2*size,2*size),Image.Resampling.LANCZOS)
     img.paste(im,(2*cx-size,2*cy-size),im)
 canvas(164,314,paper)
-logo(82,124,80)
-text(82,186,'keyflip',26,'Semibold')
+logo(82,128,70)
+text(82,184,'keyflip',22,'Semibold')
 save('assets/banner.bmp')
 canvas(560,340,paper)
 text(280,43,'keyflip',25,'Semibold')

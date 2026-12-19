@@ -10,13 +10,14 @@ UninstallIcon "..\assets\icon.ico"
 !define MUI_ICON "..\assets\icon.ico"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "..\assets\banner.bmp"
 !define MUI_WELCOMEFINISHPAGE_BITMAP_NOSTRETCH
+SetFont "Segoe UI" 9
 Caption "keyflip"
 UninstallCaption "keyflip"
 BrandingText " "
 ShowInstDetails nevershow
 ShowUninstDetails nevershow
-!define MUI_BGCOLOR "F6F5FB"
-!define MUI_TEXTCOLOR "302F42"
+!define MUI_BGCOLOR "F8F8F7"
+!define MUI_TEXTCOLOR "202020"
 !define MUI_WELCOMEPAGE_TITLE "дважды нажмите shift"
 !define MUI_WELCOMEPAGE_TEXT "набрали «ghbdtn»? два нажатия — и получится «привет».$\r$\n$\r$\nвыделите фразу, чтобы исправить только её. нажмите shift ещё дважды, чтобы вернуть исходный текст.$\r$\n$\r$\nkeyflip будет запускаться при входе в windows."
 !insertmacro MUI_PAGE_WELCOME
@@ -30,7 +31,7 @@ ShowUninstDetails nevershow
 !undef MUI_INSTFILESPAGE_ABORTHEADER_TEXT
 !undef MUI_INSTFILESPAGE_ABORTHEADER_SUBTEXT
 !define MUI_FINISHPAGE_TITLE "готово"
-!define MUI_FINISHPAGE_TEXT "ищите «k» рядом с часами.$\r$\n$\r$\nщелчок по значку ставит keyflip на паузу. ещё один — включает снова."
+!define MUI_FINISHPAGE_TEXT "ищите «a» рядом с часами.$\r$\n$\r$\nщелчок по значку ставит keyflip на паузу. ещё один — включает снова."
 !define MUI_FINISHPAGE_TEXT_LARGE
 !define MUI_FINISHPAGE_RUN "$INSTDIR\keyflip.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "запустить keyflip"
@@ -49,6 +50,7 @@ ShowUninstDetails nevershow
 !define MUI_INSTFILESPAGE_ABORTHEADER_SUBTEXT "попробуйте ещё раз"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Russian"
+LangString ^Font ${LANG_RUSSIAN} "Segoe UI"
 LangString ^InstallBtn ${LANG_RUSSIAN} "установить"
 LangString ^NextBtn ${LANG_RUSSIAN} "далее"
 LangString ^BackBtn ${LANG_RUSSIAN} "назад"
