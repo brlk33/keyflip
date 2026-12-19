@@ -1,4 +1,4 @@
-Unicode true
+﻿Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
 Name "KeyFlip"
@@ -6,11 +6,19 @@ OutFile "..\out\KeyFlipSetup.exe"
 InstallDir "$LOCALAPPDATA\Programs\KeyFlip"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-Icon "..\assets\icon.ico"
 UninstallIcon "..\assets\icon.ico"
+!define MUI_ICON "..\assets\icon.ico"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "..\assets\banner.bmp"
+!define MUI_WELCOMEFINISHPAGE_BITMAP_NOSTRETCH
+!define MUI_BGCOLOR "F4EFEE"
+!define MUI_TEXTCOLOR "2B2829"
+!define MUI_WELCOMEPAGE_TITLE "KeyFlip"
+!define MUI_WELCOMEPAGE_TEXT "Два нажатия Shift меняют раскладку слова или фразы. Выделите текст, чтобы выбрать фрагмент вручную.$\r$\n$\r$\nПередумали? Снова дважды нажмите Shift.$\r$\n$\r$\nKeyFlip запустится при входе в Windows. Один щелчок по яйцу в трее включает или выключает переключение."
+!insertmacro MUI_PAGE_WELCOME
+!define MUI_FINISHPAGE_TITLE "Готово"
+!define MUI_FINISHPAGE_TEXT "Ищите яйцо в трее рядом с часами.$\r$\n$\r$\nТочка справа — включено, слева — выключено."
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\KeyFlip.exe"
-!insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM

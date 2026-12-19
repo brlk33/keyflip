@@ -1,3 +1,4 @@
+#include <cstdio>
 // Runs in the isolated Windows runner against a test-owned Win32 Edit.
 #include "../windows/main.cpp"
 static void pump(int ms){
@@ -16,13 +17,13 @@ int main(){
  HWND w=CreateWindowExW(0,L"STATIC",L"KeyFlip test",WS_OVERLAPPEDWINDOW|WS_VISIBLE,20,20,500,130,nullptr,nullptr,nullptr,nullptr);
  HWND e=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,10,10,450,50,w,nullptr,nullptr,nullptr);
  SetForegroundWindow(w); SetFocus(e);pump(300);
- if(GetForegroundWindow()!=w||GetFocus()!=e)return 2;
+ if(GetForegroundWindow()!=w||GetFocus()!=e){puts("No desktop focus");return 2;}
  auto check=[&](const wchar_t *expected){
    HANDLE t=CreateThread(nullptr,0,runEdit,w,0,nullptr);
    while(WaitForSingleObject(t,0)==WAIT_TIMEOUT)pump(20);
    DWORD ok=0;GetExitCodeThread(t,&ok);CloseHandle(t);pump(250);
    wchar_t text[200]{};GetWindowTextW(e,text,200);
-   return ok&&std::wstring(text)==expected;
+   printf("change %lu length %zu expected %zu\n",ok,wcslen(text),wcslen(expected));return ok&&std::wstring(text)==expected;
  };
  SetWindowTextW(e,L"test zqwf сдщгв");SendMessageW(e,EM_SETSEL,15,15);pump(80);
  if(!check(L"test яйца cloud"))return 3;

@@ -17,10 +17,11 @@ static flip::Recent recent;
 static HKL previousLayout;
 static std::atomic<unsigned> generation{0};
 static unsigned previousGeneration=0;
-static bool paused, dark, hover;
+static bool paused;
+static int phase=6;
 static std::atomic<bool> busy{false};
 static UINT restartMsg;
-static ULONGLONG animation;
+
 static int dpi=96;
 static int px(int n){return MulDiv(n,dpi,96);}
 static const UINT toggle=WM_APP+1,done=WM_APP+2,iconMsg=WM_APP+3;
@@ -120,76 +121,39 @@ static LRESULT CALLBACK hook(int n,WPARAM msg,LPARAM data){
 static void notifyIcon(DWORD op){
  DWORD light=1,sz=sizeof(light);
  RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",L"SystemUsesLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&sz);
- dark=!light;
+
  tray.cbSize=sizeof(tray);tray.hWnd=window;tray.uID=1;tray.uFlags=NIF_ICON|NIF_TIP|NIF_MESSAGE;tray.uCallbackMessage=iconMsg;
- tray.hIcon=(HICON)LoadImageW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(light?3:2),IMAGE_ICON,px(16),px(16),LR_SHARED);
+ tray.hIcon=(HICON)LoadImageW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW((light?9:2)+phase),IMAGE_ICON,px(16),px(16),LR_SHARED);
  lstrcpyW(tray.szTip,paused?L"KeyFlip · Пауза":L"KeyFlip · Shift × 2");
  Shell_NotifyIconW(op,&tray);
 }
-static void paint(HWND w){
- PAINTSTRUCT ps;HDC dc=BeginPaint(w,&ps),m=CreateCompatibleDC(dc);
- RECT r;GetClientRect(w,&r);auto bmp=CreateCompatibleBitmap(dc,r.right,r.bottom);auto old=SelectObject(m,bmp);
- auto rect=[&](int x,int y,int a,int b,int radius,COLORREF c){
-   auto br=CreateSolidBrush(c);auto ob=SelectObject(m,br);auto op=SelectObject(m,GetStockObject(NULL_PEN));
-   RoundRect(m,px(x),px(y),px(x+a),px(y+b),px(radius*2),px(radius*2));
-   SelectObject(m,op);SelectObject(m,ob);DeleteObject(br);
- };
- auto text=[&](const wchar_t* s,int x,int y,int width,int size,int weight,COLORREF color,bool center=false){
-   auto font=CreateFontW(-px(size),0,0,0,weight,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
-   auto prev=SelectObject(m,font);SetBkMode(m,TRANSPARENT);SetTextColor(m,color);
-   RECT b{px(x),px(y),px(x+width),px(y+size+10)};
-   DrawTextW(m,s,-1,&b,DT_NOPREFIX|DT_SINGLELINE|DT_VCENTER|(center?DT_CENTER:DT_LEFT));SelectObject(m,prev);DeleteObject(font);
- };
- auto ink=dark?RGB(235,232,232):RGB(43,40,41),sub=dark?RGB(186,180,183):RGB(104,98,100);
- auto surface=dark?RGB(43,41,42):RGB(253,251,250),soft=dark?RGB(60,57,58):RGB(239,233,232);
- rect(0,0,460,340,0,dark?RGB(30,28,29):RGB(244,239,238));
- DrawIconEx(m,px(24),px(21),LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(1)),px(44),px(44),0,nullptr,DI_NORMAL);
- text(L"KeyFlip",79,16,200,23,600,ink);
- text(paused?L"На паузе":L"Работает",80,43,160,13,500,paused?sub:dark?RGB(76,194,122):RGB(31,127,71));
- rect(314,26,110,34,11,hover?(dark?RGB(82,77,80):RGB(226,219,218)):surface);
- text(paused?L"Продолжить":L"На паузу",314,31,110,14,600,ink,true);
- rect(22,86,404,138,20,surface);
- text(L"Дважды нажмите Shift",32,101,384,18,600,ink,true);
- int step=int((GetTickCount64()-animation)/145);
- for(int i=0;i<2;++i){
-   int x=133+96*i,y=149+(step==i?4:0);
-   rect(x,y,86,48,11,soft);rect(x,y,86,44,11,step==i?RGB(10,102,216):dark?RGB(72,69,70):RGB(230,223,222));
-   text(L"⇧  Shift",x,y+8,86,16,600,step==i?RGB(255,255,255):ink,true);
- }
- text(L"Выделите фразу, чтобы сменить её раскладку.",15,240,418,15,500,ink,true);
- text(L"Ещё два Shift отменят замену.",15,266,418,14,400,sub,true);
- text(L"ghbdtn   →   привет",15,301,418,15,600,dark?RGB(122,175,255):RGB(10,102,216),true);
- BitBlt(dc,0,0,r.right,r.bottom,m,0,0,SRCCOPY);SelectObject(m,old);DeleteObject(bmp);DeleteDC(m);EndPaint(w,&ps);
+static void updateTray(HWND w){
+ int goal=paused?0:6;
+ if(phase<goal)++phase;else if(phase>goal)--phase;
+ notifyIcon(NIM_MODIFY);
+ if(phase==goal)KillTimer(w,1);
 }
-static void animate(HWND w){
+static void pauseApp(HWND w){
+ paused=!paused;taps.cancel();++generation;
  BOOL enabled=FALSE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&enabled,0);
- animation=enabled?GetTickCount64():0;
- if(enabled)SetTimer(w,1,145,nullptr);
- InvalidateRect(w,nullptr,FALSE);
+ if(!enabled||!SetTimer(w,1,25,nullptr))phase=paused?0:6;
+ updateTray(w);
 }
-static void show(HWND w){ShowWindow(w,SW_SHOWNORMAL);SetForegroundWindow(w);animate(w);}
-static void pauseApp(HWND w){paused=!paused;taps.cancel();notifyIcon(NIM_MODIFY);InvalidateRect(w,nullptr,FALSE);}
-static bool over(LPARAM pos){return LOWORD(pos)>=px(314)&&LOWORD(pos)<px(424)&&HIWORD(pos)>=px(26)&&HIWORD(pos)<px(60);}
 static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
  if(msg==restartMsg&&msg){notifyIcon(NIM_ADD);return 0;}
  switch(msg){
- case WM_SETTINGCHANGE:notifyIcon(NIM_MODIFY);InvalidateRect(w,nullptr,FALSE);return 0;
- case WM_PAINT:paint(w);return 0;
- case WM_TIMER:if(GetTickCount64()-animation>=290)KillTimer(w,1);InvalidateRect(w,nullptr,FALSE);return 0;
- case WM_MOUSEMOVE:if(hover!=over(lp)){hover=!hover;InvalidateRect(w,nullptr,FALSE);}return 0;
- case WM_LBUTTONUP:if(over(lp))pauseApp(w);return 0;
- case WM_KEYDOWN:if(wp==VK_ESCAPE)ShowWindow(w,SW_HIDE);if(wp==VK_SPACE)pauseApp(w);return 0;
- case WM_CLOSE:ShowWindow(w,SW_HIDE);return 0;
+ case WM_SETTINGCHANGE:notifyIcon(NIM_MODIFY);return 0;
+ case WM_TIMER:updateTray(w);return 0;
  case WM_QUERYENDSESSION:return TRUE;
  case WM_DESTROY:Shell_NotifyIconW(NIM_DELETE,&tray);UnhookWindowsHookEx(keyboard);PostQuitMessage(0);return 0;
- case WM_APP+8:show(w);return 0;
+ case WM_APP+8:if(paused)pauseApp(w);return 0;
  case iconMsg:
-  if(lp==WM_LBUTTONUP)show(w);
+  if(lp==WM_LBUTTONUP)pauseApp(w);
   if(lp==WM_RBUTTONUP){
    POINT p;GetCursorPos(&p);HMENU menu=CreatePopupMenu();
-   AppendMenuW(menu,0,1,L"Открыть KeyFlip");AppendMenuW(menu,0,2,paused?L"Продолжить":L"На паузу");AppendMenuW(menu,0,3,L"Выйти");
+   AppendMenuW(menu,0,2,paused?L"Продолжить":L"На паузу");AppendMenuW(menu,0,3,L"Выйти");
    SetForegroundWindow(w);int cmd=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,w,nullptr);DestroyMenu(menu);
-   if(cmd==1)show(w);if(cmd==2)pauseApp(w);if(cmd==3)DestroyWindow(w);
+   if(cmd==2)pauseApp(w);if(cmd==3)DestroyWindow(w);
   }return 0;
  case toggle:
   if(!paused&&lp&&!busy.exchange(true)){
@@ -209,14 +173,11 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR args,int){
  dpi=GetDpiForSystem();restartMsg=RegisterWindowMessageW(L"TaskbarCreated");
  WNDCLASSW cls{};cls.hInstance=inst;cls.lpfnWndProc=proc;cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.lpszClassName=name;cls.hIcon=LoadIconW(inst,MAKEINTRESOURCEW(1));
  RegisterClassW(&cls);
- DWORD style=WS_CAPTION|WS_SYSMENU;
- RECT box{0,0,px(448),px(338)};AdjustWindowRectExForDpi(&box,style,FALSE,0,dpi);
- int width=box.right-box.left,height=box.bottom-box.top;
- window=CreateWindowExW(0,name,L"KeyFlip",style,(GetSystemMetrics(SM_CXSCREEN)-width)/2,(GetSystemMetrics(SM_CYSCREEN)-height)/2,width,height,nullptr,nullptr,inst,nullptr);
+ window=CreateWindowExW(WS_EX_TOOLWINDOW,name,L"KeyFlip",WS_POPUP,0,0,0,0,nullptr,nullptr,inst,nullptr);
  if(!window)return 1;
  keyboard=SetWindowsHookExW(WH_KEYBOARD_LL,hook,inst,0);
  if(!keyboard){MessageBoxW(window,L"Не удалось подключить клавиатуру.",L"KeyFlip",MB_ICONERROR);return 2;}
- notifyIcon(NIM_ADD);if(!wcsstr(args,L"--background"))show(window);
+ notifyIcon(NIM_ADD);
  MSG msg;while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
  return 0;
 }
