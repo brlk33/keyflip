@@ -1,0 +1,10 @@
+files=['out/keyflip.app']
+symlinks={'Applications':'/Applications'}
+icon='assets/icon.icns'
+background='assets/install.png'
+window_rect=((180,160),(560,340))
+icon_locations={'keyflip.app':(146,174),'Applications':(414,174)}
+icon_size=80
+text_size=13
+format='UDZO'
+size='12M'

@@ -1,0 +1,12 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")"
+app=out/keyflip.app
+mkdir -p "$app/Contents/"{MacOS,Resources}
+cp mac/Info.plist "$app/Contents/"
+cp assets/icon.icns assets/tray*.png DATA.md "$app/Contents/Resources/"
+clang++ -std=c++17 -fobjc-arc -Os -arch arm64 -arch x86_64 -mmacosx-version-min=13 -framework Cocoa -framework Carbon -framework ServiceManagement mac/main.mm -o "$app/Contents/MacOS/keyflip"
+strip -x "$app/Contents/MacOS/keyflip"
+codesign --force --sign - "$app"
+codesign --verify --deep --strict "$app"
+"$app/Contents/MacOS/keyflip" --self-test

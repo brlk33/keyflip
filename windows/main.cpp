@@ -18,7 +18,7 @@ static HKL previousLayout;
 static std::atomic<unsigned> generation{0};
 static unsigned previousGeneration=0;
 static bool paused;
-static int phase=6;
+
 static std::atomic<bool> busy{false};
 static UINT restartMsg;
 
@@ -173,27 +173,19 @@ static void notifyIcon(DWORD op){
  RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",L"SystemUsesLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&sz);
 
  tray.cbSize=sizeof(tray);tray.hWnd=window;tray.uID=1;tray.uFlags=NIF_ICON|NIF_TIP|NIF_MESSAGE;tray.uCallbackMessage=iconMsg;
- tray.hIcon=(HICON)LoadImageW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW((light?9:2)+phase),IMAGE_ICON,px(16),px(16),LR_SHARED);
- lstrcpyW(tray.szTip,paused?L"KeyFlip · Пауза":L"KeyFlip · Shift × 2");
+ tray.hIcon=(HICON)LoadImageW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW((light?4:2)+int(paused)),IMAGE_ICON,px(16),px(16),LR_SHARED);
+ lstrcpyW(tray.szTip,paused?L"keyflip · Пауза":L"keyflip · Shift × 2");
  Shell_NotifyIconW(op,&tray);
 }
-static void updateTray(HWND w){
- int goal=paused?0:6;
- if(phase<goal)++phase;else if(phase>goal)--phase;
- notifyIcon(NIM_MODIFY);
- if(phase==goal)KillTimer(w,1);
-}
-static void pauseApp(HWND w){
+static void pauseApp(HWND){
  paused=!paused;taps.cancel();++generation;
- BOOL enabled=FALSE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&enabled,0);
- if(!enabled||!SetTimer(w,1,25,nullptr))phase=paused?0:6;
- updateTray(w);
+ notifyIcon(NIM_MODIFY);
 }
 static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
  if(msg==restartMsg&&msg){notifyIcon(NIM_ADD);return 0;}
  switch(msg){
  case WM_SETTINGCHANGE:notifyIcon(NIM_MODIFY);return 0;
- case WM_TIMER:updateTray(w);return 0;
+
  case WM_QUERYENDSESSION:return TRUE;
  case WM_DESTROY:Shell_NotifyIconW(NIM_DELETE,&tray);UnhookWindowsHookEx(keyboard);PostQuitMessage(0);return 0;
  case WM_APP+8:if(paused)pauseApp(w);return 0;
@@ -223,10 +215,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR args,int){
  dpi=GetDpiForSystem();restartMsg=RegisterWindowMessageW(L"TaskbarCreated");
  WNDCLASSW cls{};cls.hInstance=inst;cls.lpfnWndProc=proc;cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.lpszClassName=name;cls.hIcon=LoadIconW(inst,MAKEINTRESOURCEW(1));
  RegisterClassW(&cls);
- window=CreateWindowExW(WS_EX_TOOLWINDOW,name,L"KeyFlip",WS_POPUP,0,0,0,0,nullptr,nullptr,inst,nullptr);
+ window=CreateWindowExW(WS_EX_TOOLWINDOW,name,L"keyflip",WS_POPUP,0,0,0,0,nullptr,nullptr,inst,nullptr);
  if(!window)return 1;
  keyboard=SetWindowsHookExW(WH_KEYBOARD_LL,hook,inst,0);
- if(!keyboard){MessageBoxW(window,L"Не удалось подключить клавиатуру.",L"KeyFlip",MB_ICONERROR);return 2;}
+ if(!keyboard){MessageBoxW(window,L"Не удалось подключить клавиатуру.",L"keyflip",MB_ICONERROR);return 2;}
  notifyIcon(NIM_ADD);
  MSG msg;while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
  return 0;
