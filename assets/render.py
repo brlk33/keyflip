@@ -1,18 +1,17 @@
-"""Generate transparent file icons. Keep the edge legible at 16 pixels."""
+"""One flat fill, including at the smallest file icon sizes."""
 import struct
 from PIL import Image
 from pathlib import Path
-im=Image.open('out/base.png').convert('RGBA')
-def scaled(image,n):
-    return image.resize((n,n),Image.Resampling.LANCZOS)
-im=scaled(im,1024)
-icons={}
-for width,sizes in [(11,[16,20,24,32]),(5,[48,64,128,256,512,1024])]:
-    backing=scaled(Image.open(f'out/edge{width}.png').convert('RGBA'),1024)
-    backing.alpha_composite(im)
-    for n in sizes:
-        icons[n]=scaled(backing,n)
-scaled(im,256).save('assets/icon.png',optimize=True)
+mask=Image.open('out/base.png').getchannel('A')
+def glyph(n,color):
+    image=Image.new('RGBA',(n,n),color)
+    image.putalpha(mask.resize((n,n),Image.Resampling.LANCZOS))
+    return image
+
+# System file pickers can put the same icon over light and dark surfaces.
+icons={n:glyph(n,'#7c7c7a') for n in (16,20,24,32,48,64,128,256,512)}
+glyph(256,'#202020').save('assets/icon.png',optimize=True)
+glyph(256,'#faf9f5').save('assets/icon-light.png',optimize=True)
 icons[256].save('assets/icon.ico',sizes=[(n,n) for n in icons if n<=256],
                 append_images=[icon for n,icon in icons.items() if n<256])
 with open('assets/icon.icns','wb') as out:

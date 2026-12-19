@@ -1,4 +1,7 @@
-<img src="assets/icon.png" width="64" alt="keyflip">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/icon-light.png">
+  <img src="assets/icon.png" width="64" alt="keyflip">
+</picture>
 
 # keyflip
 
