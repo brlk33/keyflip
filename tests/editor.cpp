@@ -1,3 +1,4 @@
+#define KEYFLIP_TEST
 #include <cstdio>
 // Runs in the isolated Windows runner against a test-owned Win32 Edit.
 #include "../windows/main.cpp"

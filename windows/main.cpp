@@ -32,43 +32,49 @@ static bool readRange(IUIAutomationTextRange *range,std::wstring &s){
  if(text){s.assign(text,SysStringLen(text));SysFreeString(text);}
  return s.size()<=flip::limit;
 }
+static bool rejected(int line){
+#ifdef KEYFLIP_TEST
+  printf("rejected at line %d\n",line);
+#endif
+  return false;
+}
 static bool change(HWND target){
  unsigned snapshot=generation.load();
  if(previousGeneration!=snapshot)recent={};
  HKL currentLayout=GetKeyboardLayout(GetWindowThreadProcessId(target,nullptr));
  ComPtr<IUIAutomation> ui;
- if(FAILED(CoCreateInstance(__uuidof(CUIAutomation),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&ui))))return false;
+ if(FAILED(CoCreateInstance(__uuidof(CUIAutomation),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&ui))))return rejected(__LINE__);
  ComPtr<IUIAutomationElement> field;
  BOOL secret=TRUE,focused=FALSE;
- if(FAILED(ui->GetFocusedElement(&field))||!field||FAILED(field->get_CurrentIsPassword(&secret))||secret)return false;
+ if(FAILED(ui->GetFocusedElement(&field))||!field||FAILED(field->get_CurrentIsPassword(&secret))||secret)return rejected(__LINE__);
  ComPtr<IUIAutomationTextPattern> pattern;
- if(FAILED(field->GetCurrentPatternAs(UIA_TextPatternId,IID_PPV_ARGS(&pattern)))||!pattern)return false;
+ if(FAILED(field->GetCurrentPatternAs(UIA_TextPatternId,IID_PPV_ARGS(&pattern)))||!pattern)return rejected(__LINE__);
  ComPtr<IUIAutomationTextRangeArray> ranges;
  int n=0;
- if(FAILED(pattern->GetSelection(&ranges))||!ranges||FAILED(ranges->get_Length(&n))||n!=1)return false;
+ if(FAILED(pattern->GetSelection(&ranges))||!ranges||FAILED(ranges->get_Length(&n))||n!=1)return rejected(__LINE__);
  ComPtr<IUIAutomationTextRange> range;
- if(FAILED(ranges->GetElement(0,&range))||!range)return false;
+ if(FAILED(ranges->GetElement(0,&range))||!range)return rejected(__LINE__);
  int diff=0;
- if(FAILED(range->CompareEndpoints(TextPatternRangeEndpoint_Start,range.Get(),TextPatternRangeEndpoint_End,&diff)))return false;
+ if(FAILED(range->CompareEndpoints(TextPatternRangeEndpoint_Start,range.Get(),TextPatternRangeEndpoint_End,&diff)))return rejected(__LINE__);
  std::wstring s;
  flip::Edit edit;
  if(!diff){
     int moved=0;
-    if(FAILED(range->MoveEndpointByUnit(TextPatternRangeEndpoint_Start,TextUnit_Character,-int(std::max<size_t>(129,recent.length)),&moved))||!moved)return false;
-    if(!readRange(range.Get(),s))return false;
+    if(FAILED(range->MoveEndpointByUnit(TextPatternRangeEndpoint_Start,TextUnit_Character,-int(std::max<size_t>(129,recent.length)),&moved))||!moved)return rejected(__LINE__);
+    if(!readRange(range.Get(),s))return rejected(__LINE__);
     edit=recent.plan((uintptr_t)target,s);
-    if(!edit.length||(!edit.undo&&edit.length>128))return false;
+    if(!edit.length||(!edit.undo&&edit.length>128))return rejected(__LINE__);
     auto first=s.size()-edit.length;
     auto length=int(edit.length);
-    if(FAILED(range->MoveEndpointByRange(TextPatternRangeEndpoint_Start,range.Get(),TextPatternRangeEndpoint_End)))return false;
-    if(FAILED(range->MoveEndpointByUnit(TextPatternRangeEndpoint_Start,TextUnit_Character,-length,&moved))||moved!=-length)return false;
+    if(FAILED(range->MoveEndpointByRange(TextPatternRangeEndpoint_Start,range.Get(),TextPatternRangeEndpoint_End)))return rejected(__LINE__);
+    if(FAILED(range->MoveEndpointByUnit(TextPatternRangeEndpoint_Start,TextUnit_Character,-length,&moved))||moved!=-length)return rejected(__LINE__);
     std::wstring check;
-    if(!readRange(range.Get(),check)||check!=s.substr(first))return false;
+    if(!readRange(range.Get(),check)||check!=s.substr(first))return rejected(__LINE__);
     s.swap(check);
- }else if(!readRange(range.Get(),s))return false;
+ }else if(!readRange(range.Get(),s))return rejected(__LINE__);
  if(diff)edit=recent.plan((uintptr_t)target,s,true);
  auto out=edit.output;
- if(out==s||!same(target)||FAILED(field->get_CurrentHasKeyboardFocus(&focused))||!focused)return false;
+ if(out==s||!same(target)||FAILED(field->get_CurrentHasKeyboardFocus(&focused))||!focused)return rejected(__LINE__);
  std::vector<INPUT> events;
  for(size_t i=0;i<out.size();++i){
     WCHAR c=out[i];
@@ -80,10 +86,10 @@ static bool change(HWND target){
       events.push_back(ev);
     }
  }
- if(generation!=snapshot)return false;
- if(!diff&&FAILED(range->Select()))return false;
- if(!same(target)||FAILED(field->get_CurrentHasKeyboardFocus(&focused))||!focused)return false;
- if(SendInput(UINT(events.size()),events.data(),sizeof(INPUT))!=events.size())return false;
+ if(generation!=snapshot)return rejected(__LINE__);
+ if(!diff&&FAILED(range->Select()))return rejected(__LINE__);
+ if(!same(target)||FAILED(field->get_CurrentHasKeyboardFocus(&focused))||!focused)return rejected(__LINE__);
+ if(SendInput(UINT(events.size()),events.data(),sizeof(INPUT))!=events.size())return rejected(__LINE__);
  recent.remember((uintptr_t)target,s,out);
  previousGeneration=snapshot;
  auto restore=previousLayout;
