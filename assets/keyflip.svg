@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs><linearGradient id="t" x2="1" y2="1"><stop stop-color="#20c8b7"/><stop offset="1" stop-color="#2356c7"/></linearGradient></defs>
+<rect x="28" y="28" width="968" height="968" rx="230" fill="url(#t)"/>
+<path fill="white" fill-rule="evenodd" d="M512 135C366 135 205 395 205 573a307 307 0 0 0 614 0C819 395 658 135 512 135Z M512 333L723 567H606V726H418V567H301Z"/>
+</svg>
