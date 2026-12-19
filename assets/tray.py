@@ -2,17 +2,29 @@
 from PIL import Image
 from pathlib import Path
 p=Path('assets')
+mask=Image.open('out/base.png').getchannel('A')
+def glyph(size,color,paused):
+    alpha=mask.resize((size,size),Image.Resampling.LANCZOS)
+    if paused:
+        alpha=alpha.point(lambda x:round(x*.46))
+    icon=Image.new('RGBA',(size,size),(color,color,color,255))
+    icon.putalpha(alpha)
+    return icon
+
 for state in ('on','off'):
-    mask=Image.open('out/base.png').getchannel('A').resize((512,512), Image.Resampling.LANCZOS)
-    if state=='off':
-        mask=mask.point(lambda x:round(x*.46))
+    paused=state=='off'
     for mode,c in [('light',249),('dark',22)]:
-        tile=Image.new('RGBA',mask.size,(c,c,c,255))
-        tile.putalpha(mask)
-        tile.save(p/f'{mode}-{state}.ico',sizes=[(n,n) for n in [16,20,24,32,40,48]])
-        if mode=='dark':tile.resize((36,36),Image.Resampling.LANCZOS).save(p/f'tray-{state}.png',optimize=True)
+        sizes=(16,20,24,32,40,48)
+        tiles=[glyph(n,c,paused) for n in sizes]
+        path=p/f'{mode}-{state}.ico'
+        tiles[-1].save(path,sizes=[(n,n) for n in sizes],append_images=tiles[:-1])
+        resource=Image.open(path).ico
+        for n in sizes:
+            assert resource.getimage((n,n)).tobytes()==glyph(n,c,paused).tobytes()
+        if mode=='dark':
+            glyph(36,c,paused).save(p/f'tray-{state}.png',optimize=True)
         for size in (16,32):
-            img=tile.resize((size,size),Image.Resampling.LANCZOS)
+            img=resource.getimage((size,size))
             dest=Image.new('RGB',(size,size),('#222222' if c>128 else '#fafafa'))
             dest.paste(img,mask=img)
             dest.save(f'out/{mode}-{state}-{size}.png')
