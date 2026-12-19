@@ -31,7 +31,7 @@ ShowUninstDetails nevershow
 !undef MUI_INSTFILESPAGE_ABORTHEADER_TEXT
 !undef MUI_INSTFILESPAGE_ABORTHEADER_SUBTEXT
 !define MUI_FINISHPAGE_TITLE "готово"
-!define MUI_FINISHPAGE_TEXT "ищите «a» рядом с часами.$\r$\n$\r$\nщелчок по значку ставит keyflip на паузу. ещё один — включает снова."
+!define MUI_FINISHPAGE_TEXT "ищите «k» рядом с часами.$\r$\n$\r$\nщелчок по значку ставит keyflip на паузу. ещё один — включает снова."
 !define MUI_FINISHPAGE_TEXT_LARGE
 !define MUI_FINISHPAGE_RUN "$INSTDIR\keyflip.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "запустить keyflip"
@@ -87,7 +87,7 @@ Section
   CreateShortcut "$SMSTARTUP\keyflip.lnk" "$INSTDIR\keyflip.exe" "--background"
   WriteRegStr HKCU "${KEY}" "DisplayName" "keyflip"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\keyflip.exe"
-  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.0.1"
+  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.0.2"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
 Section "Uninstall"
