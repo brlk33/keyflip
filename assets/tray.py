@@ -2,7 +2,7 @@
 from PIL import Image
 from pathlib import Path
 p=Path('assets')
-mask=Image.open('out/base.png').getchannel('A')
+mask=Image.open('out/letter.png').getchannel('A')
 def glyph(size,color,paused):
     alpha=mask.resize((size,size),Image.Resampling.LANCZOS)
     if paused:
