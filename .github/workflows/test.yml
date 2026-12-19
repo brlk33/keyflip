@@ -19,6 +19,7 @@ jobs:
           cd windows
           rc app.rc || exit /b 1
           cl /std:c++17 /utf-8 /EHsc /Os /MT /DUNICODE /D_UNICODE main.cpp app.res user32.lib ole32.lib oleaut32.lib advapi32.lib gdi32.lib shell32.lib uuid.lib /Fe:..\out\KeyFlip.exe /link /SUBSYSTEM:WINDOWS || exit /b 1
+          cl /std:c++17 /utf-8 /EHsc /Os /MT /DUNICODE /D_UNICODE ..\tests\editor.cpp user32.lib ole32.lib oleaut32.lib advapi32.lib gdi32.lib shell32.lib uuid.lib /Fe:..\out\editor.exe /link /SUBSYSTEM:CONSOLE || exit /b 1
           if not exist "%ProgramFiles(x86)%\NSIS\makensis.exe" choco install nsis -y
           "%ProgramFiles(x86)%\NSIS\makensis.exe" setup.nsi || exit /b 1
       - name: Install, check and uninstall
@@ -31,3 +32,9 @@ jobs:
           if ($p.ExitCode) { throw 'self-test failed' }
           Start-Process "$dir\Uninstall.exe" -ArgumentList /S -Wait
           if (Test-Path "$dir\KeyFlip.exe") { throw 'uninstall failed' }
+      - name: Native Win32 selection and undo
+        run: .\out\editor.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KeyFlipSetup
+          path: out/KeyFlipSetup.exe
