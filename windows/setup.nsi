@@ -2,12 +2,12 @@ Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
 Name "KeyFlip"
-OutFile "../out/KeyFlipSetup.exe"
+OutFile "..\out\KeyFlipSetup.exe"
 InstallDir "$LOCALAPPDATA\Programs\KeyFlip"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-Icon "../assets/icon.ico"
-UninstallIcon "../assets/icon.ico"
+Icon "..\assets\icon.ico"
+UninstallIcon "..\assets\icon.ico"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\KeyFlip.exe"
 !insertmacro MUI_PAGE_DIRECTORY
@@ -34,8 +34,8 @@ FunctionEnd
 Section
   !insertmacro CheckRunning
   SetOutPath "$INSTDIR"
-  File "../out/KeyFlip.exe"
-  File "../DATA.md"
+  File "..\out\KeyFlip.exe"
+  File "..\DATA.md"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\KeyFlip.lnk" "$INSTDIR\KeyFlip.exe"
   CreateShortcut "$SMSTARTUP\KeyFlip.lnk" "$INSTDIR\KeyFlip.exe" "--background"

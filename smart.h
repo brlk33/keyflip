@@ -1,7 +1,8 @@
 #pragma once
 #include "flip.h"
 #include <iterator>
-#include <cmath>
+#include <vector>
+#include <utility>
 namespace flip {
 #include "model.h"
 inline uint32_t fingerprint(std::wstring_view word){
@@ -45,18 +46,29 @@ inline Guess guess(const std::wstring &s){
     if(from.score>to.score+12)return Guess::keep;
     return Guess::unsure;
 }
-struct Edit {size_t length=0;std::wstring output;};
+struct Edit {size_t length=0;std::wstring output;bool undo=false;};
 struct Recent {
-    uint64_t until=0;size_t length=0;uint32_t hash=0;uintptr_t owner=0;
-    void remember(uintptr_t id,const std::wstring &s,uint64_t now){
-        owner=id;until=now+7000;length=s.size();hash=fingerprint(s);
+    size_t length=0;
+    uint32_t hash=0;
+    uintptr_t owner=0;
+    std::vector<std::pair<size_t,wchar_t>> corrections;
+    void remember(uintptr_t id,const std::wstring &original,const std::wstring &result){
+        owner=id;length=result.size();hash=fingerprint(result);
+        corrections.clear();
+        auto inverse=convert(result);
+        for(size_t i=0;i<original.size();i++)
+            if(original[i]!=inverse[i])corrections.emplace_back(i,original[i]);
     }
-    Edit plan(uintptr_t id,const std::wstring &s,uint64_t now,bool selected=false)const{
-        if(selected)return {s.size(),convert(s)};
-        if(owner==id&&now<until&&length&&length<=s.size()){
+    Edit plan(uintptr_t id,const std::wstring &s,bool selected=false)const{
+        if(owner==id&&length&&length<=s.size()&&(!selected||length==s.size())){
             auto part=s.substr(s.size()-length);
-            if(fingerprint(part)==hash)return {length,convert(part)};
+            if(fingerprint(part)==hash){
+                auto original=convert(part);
+                for(auto p:corrections)original[p.first]=p.second;
+                return {length,original,true};
+            }
         }
+        if(selected)return {s.size(),convert(s)};
         size_t end=s.size(),begin=end;
         while(end&&space(s[end-1]))--end;
         while(end&&std::wstring_view(L"!?…").find(s[end-1])!=std::wstring_view::npos)--end;

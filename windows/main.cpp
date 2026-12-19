@@ -14,6 +14,9 @@ static NOTIFYICONDATAW tray{};
 static HHOOK keyboard;
 static flip::Gesture taps;
 static flip::Recent recent;
+static HKL previousLayout;
+static std::atomic<unsigned> generation{0};
+static unsigned previousGeneration=0;
 static bool paused, dark, hover;
 static std::atomic<bool> busy{false};
 static UINT restartMsg;
@@ -29,6 +32,9 @@ static bool readRange(IUIAutomationTextRange *range,std::wstring &s){
  return s.size()<=flip::limit;
 }
 static bool change(HWND target){
+ unsigned snapshot=generation.load();
+ if(previousGeneration!=snapshot)recent={};
+ HKL currentLayout=GetKeyboardLayout(GetWindowThreadProcessId(target,nullptr));
  ComPtr<IUIAutomation> ui;
  if(FAILED(CoCreateInstance(__uuidof(CUIAutomation),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&ui))))return false;
  ComPtr<IUIAutomationElement> field;
@@ -47,10 +53,10 @@ static bool change(HWND target){
  flip::Edit edit;
  if(!diff){
     int moved=0;
-    if(FAILED(range->MoveEndpointByUnit(TextPatternRangeEndpoint_Start,TextUnit_Character,-129,&moved))||!moved)return false;
+    if(FAILED(range->MoveEndpointByUnit(TextPatternRangeEndpoint_Start,TextUnit_Character,-int(std::max<size_t>(129,recent.length)),&moved))||!moved)return false;
     if(!readRange(range.Get(),s))return false;
-    edit=recent.plan((uintptr_t)target,s,GetTickCount64());
-    if(!edit.length||edit.length>128)return false;
+    edit=recent.plan((uintptr_t)target,s);
+    if(!edit.length||(!edit.undo&&edit.length>128))return false;
     auto first=s.size()-edit.length;
     auto length=int(edit.length);
     if(FAILED(range->MoveEndpointByRange(TextPatternRangeEndpoint_Start,range.Get(),TextPatternRangeEndpoint_End)))return false;
@@ -59,7 +65,8 @@ static bool change(HWND target){
     if(!readRange(range.Get(),check)||check!=s.substr(first))return false;
     s.swap(check);
  }else if(!readRange(range.Get(),s))return false;
- auto out=diff?flip::convert(s):edit.output;
+ if(diff)edit=recent.plan((uintptr_t)target,s,true);
+ auto out=edit.output;
  if(out==s||!same(target)||FAILED(field->get_CurrentHasKeyboardFocus(&focused))||!focused)return false;
  std::vector<INPUT> events;
  for(size_t i=0;i<out.size();++i){
@@ -72,21 +79,17 @@ static bool change(HWND target){
       events.push_back(ev);
     }
  }
+ if(generation!=snapshot)return false;
  if(!diff&&FAILED(range->Select()))return false;
  if(!same(target)||FAILED(field->get_CurrentHasKeyboardFocus(&focused))||!focused)return false;
  if(SendInput(UINT(events.size()),events.data(),sizeof(INPUT))!=events.size())return false;
- recent.remember((uintptr_t)target,out,GetTickCount64());
- if(diff&&out.size()<=1024){
-   Sleep(40);
-   ComPtr<IUIAutomationTextRangeArray> rr;
-   ComPtr<IUIAutomationTextRange> current;
-   int count=0,moved=0,d=1;
-   std::wstring verify;
-   if(same(target)&&SUCCEEDED(pattern->GetSelection(&rr))&&rr&&SUCCEEDED(rr->get_Length(&count))&&count==1&&
-      SUCCEEDED(rr->GetElement(0,&current))&&current&&
-      SUCCEEDED(current->CompareEndpoints(TextPatternRangeEndpoint_Start,current.Get(),TextPatternRangeEndpoint_End,&d))&&!d&&
-      SUCCEEDED(current->MoveEndpointByUnit(TextPatternRangeEndpoint_Start,TextUnit_Character,-int(out.size()),&moved))&&
-      readRange(current.Get(),verify)&&verify==out&&same(target))current->Select();
+ recent.remember((uintptr_t)target,s,out);
+ previousGeneration=snapshot;
+ auto restore=previousLayout;
+ previousLayout=currentLayout;
+ if(edit.undo&&restore){
+   PostMessageW(target,WM_INPUTLANGCHANGEREQUEST,0,(LPARAM)restore);
+   return true;
  }
  HKL layouts[64];
  int count=GetKeyboardLayoutList(64,layouts);
@@ -107,6 +110,7 @@ static LRESULT CALLBACK hook(int n,WPARAM msg,LPARAM data){
    auto &e=*(KBDLLHOOKSTRUCT*)data;
    if(!(e.flags&LLKHF_INJECTED)){
     bool shift=e.vkCode==VK_LSHIFT||e.vkCode==VK_RSHIFT||e.vkCode==VK_SHIFT;
+    if(!shift)++generation;
     if(!shift||((GetAsyncKeyState(VK_MENU)|GetAsyncKeyState(VK_CONTROL)|GetAsyncKeyState(VK_LWIN)|GetAsyncKeyState(VK_RWIN))&0x8000))taps.cancel();
     else if(taps.shift(!(e.flags&LLKHF_UP),GetTickCount64()))PostMessageW(window,toggle,0,(LPARAM)GetForegroundWindow());
    }
@@ -153,7 +157,7 @@ static void paint(HWND w){
    text(L"⇧  Shift",x,y+8,86,16,600,step==i?RGB(255,255,255):ink,true);
  }
  text(L"Выделите фразу, чтобы сменить её раскладку.",15,240,418,15,500,ink,true);
- text(L"Без выделения изменится последнее слово.",15,266,418,14,400,sub,true);
+ text(L"Ещё два Shift отменят замену.",15,266,418,14,400,sub,true);
  text(L"ghbdtn   →   привет",15,301,418,15,600,dark?RGB(122,175,255):RGB(10,102,216),true);
  BitBlt(dc,0,0,r.right,r.bottom,m,0,0,SRCCOPY);SelectObject(m,old);DeleteObject(bmp);DeleteDC(m);EndPaint(w,&ps);
 }
@@ -171,7 +175,7 @@ static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
  switch(msg){
  case WM_SETTINGCHANGE:notifyIcon(NIM_MODIFY);InvalidateRect(w,nullptr,FALSE);return 0;
  case WM_PAINT:paint(w);return 0;
- case WM_TIMER:if(wp==2){KillTimer(w,2);notifyIcon(NIM_MODIFY);return 0;}if(GetTickCount64()-animation>=290)KillTimer(w,1);InvalidateRect(w,nullptr,FALSE);return 0;
+ case WM_TIMER:if(GetTickCount64()-animation>=290)KillTimer(w,1);InvalidateRect(w,nullptr,FALSE);return 0;
  case WM_MOUSEMOVE:if(hover!=over(lp)){hover=!hover;InvalidateRect(w,nullptr,FALSE);}return 0;
  case WM_LBUTTONUP:if(over(lp))pauseApp(w);return 0;
  case WM_KEYDOWN:if(wp==VK_ESCAPE)ShowWindow(w,SW_HIDE);if(wp==VK_SPACE)pauseApp(w);return 0;
@@ -192,18 +196,12 @@ static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
    HANDLE th=CreateThread(nullptr,0,worker,(LPVOID)lp,0,nullptr);
    if(th)CloseHandle(th);else busy=false;
   }return 0;
- case done:
-   busy=false;
-   if(wp){
-    tray.hIcon=LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(1));Shell_NotifyIconW(NIM_MODIFY,&tray);
-    SetTimer(w,2,450,nullptr);if(IsWindowVisible(w))animate(w);
-   }
-   return 0;
+ case done:busy=false;return 0;
  }
  return DefWindowProcW(w,msg,wp,lp);
 }
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR args,int){
- if(lstrcmpW(args,L"--self-test")==0)return recent.plan(1,L"zqwf сдщгв",10).output==L"яйца cloud"&&flip::convert(L"лштщ")==L"kino"?0:1;
+ if(lstrcmpW(args,L"--self-test")==0)return recent.plan(1,L"zqwf сдщгв").output==L"яйца cloud"&&flip::convert(L"лштщ")==L"kino"?0:1;
  const wchar_t* name=L"KeyFlipWindowV1";
  auto mutex=CreateMutexW(nullptr,FALSE,L"Local\\KeyFlip.App");
  if(!mutex||GetLastError()==ERROR_ALREADY_EXISTS){auto old=FindWindowW(name,nullptr);if(old)PostMessageW(old,WM_APP+8,0,0);return 0;}

@@ -21,7 +21,7 @@ struct Cases {
  Cases(){
     flip::Recent r;
     auto check=[&](std::wstring input,std::wstring expected){
-        auto e=r.plan(1,input,100);
+        auto e=r.plan(1,input);
         auto result=input.substr(0,input.size()-e.length)+e.output;
         if(result!=expected){fprintf(stderr,"case failed line input length %d, span %d\n",int(input.size()),int(e.length));abort();}
     };
@@ -31,8 +31,10 @@ struct Cases {
     check(L"лштщ",L"kino");
     check(L"ghbdtn vbh!",L"привет мир!");
     check(L"проверка https://site/ghbdtn",L"проверка https://site/ghbdtn");
-    r.remember(1,L"яйца cloud",200);
+    r.remember(1,L"zqwf сдщгв",L"яйца cloud");
     check(L"яйца cloud",L"zqwf сдщгв");
-    assert(r.plan(1,L"hello мир",300,true).output==L"руддщ vbh");
+    assert(r.plan(1,L"яйца cloud").undo);
+    assert(!r.plan(2,L"яйца cloud").undo);
+    assert(r.plan(1,L"hello мир",true).output==L"руддщ vbh");
  }
 } cases;
