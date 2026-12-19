@@ -38,10 +38,67 @@ static bool rejected(int line){
 #endif
   return false;
 }
+static bool finishEdit(HWND target,HKL currentLayout,const std::wstring& s,const std::wstring& out,unsigned snapshot,bool undo){
+ recent.remember((uintptr_t)target,s,out);
+ previousGeneration=snapshot;
+ auto restore=previousLayout;
+ previousLayout=currentLayout;
+ if(undo&&restore){
+   PostMessageW(target,WM_INPUTLANGCHANGEREQUEST,0,(LPARAM)restore);
+   return true;
+ }
+ HKL layouts[64];
+ int count=GetKeyboardLayoutList(64,layouts);
+ for(int i=0;i<count;i++)if(PRIMARYLANGID(LOWORD((ULONG_PTR)layouts[i]))==(flip::targetRussian(out)?LANG_RUSSIAN:LANG_ENGLISH)){
+   PostMessageW(target,WM_INPUTLANGCHANGEREQUEST,0,(LPARAM)layouts[i]);break;
+ }
+ return true;
+}
+
+// Classic EDIT does not always publish UIA TextPattern. Address only the
+// focused control and use its native selection and undo-aware replace.
+static HWND focusedWindow(HWND target){
+ GUITHREADINFO info{}; info.cbSize=sizeof(info);
+ return GetGUIThreadInfo(GetWindowThreadProcessId(target,nullptr),&info)?info.hwndFocus:nullptr;
+}
+static bool classic(HWND target, HWND field, HKL layout, unsigned snapshot){
+ if(!same(target)||!IsWindowEnabled(field)||(GetWindowLongPtrW(field,GWL_STYLE)&(ES_PASSWORD|ES_READONLY)))return false;
+ auto msg=[&](UINT id,WPARAM wp=0,LPARAM lp=0)->LRESULT{
+   DWORD_PTR result=0;
+   if(!SendMessageTimeoutW(field,id,wp,lp,SMTO_ABORTIFHUNG|SMTO_BLOCK,180,&result))return -1;
+   return (LRESULT)result;
+ };
+ if(msg(EM_GETPASSWORDCHAR)!=0)return false;
+ DWORD start=0,end=0;
+ msg(EM_GETSEL,(WPARAM)&start,(LPARAM)&end);
+ if(!end||end<start||end-start>flip::limit)return false;
+ DWORD from=start==end?end-std::min<DWORD>(end,(DWORD)std::max<size_t>(129,recent.length)):start;
+ // Limit the buffer even in very long documents.
+ if(end>65535)return false;
+ std::vector<wchar_t> text(end+1);
+ if(msg(WM_GETTEXT,end+1,(LPARAM)text.data())!=end)return false;
+ std::wstring s(text.data()+from,end-from);
+ auto edit=recent.plan((uintptr_t)field,s,start!=end);
+ if(!edit.length||edit.length>s.size()||(!edit.undo&&start==end&&edit.length>128))return false;
+ s=s.substr(s.size()-edit.length);
+ if(edit.output==s)return false;
+ DWORD a=0,b=0;
+ msg(EM_GETSEL,(WPARAM)&a,(LPARAM)&b);
+ if(a!=start||b!=end||!same(target)||generation!=snapshot||focusedWindow(target)!=field)return false;
+ if(start==end)msg(EM_SETSEL,end-edit.length,end);
+ msg(EM_GETSEL,(WPARAM)&a,(LPARAM)&b);
+ if(a!=end-edit.length||b!=end||!same(target)||generation!=snapshot)return false;
+ if(msg(EM_REPLACESEL,TRUE,(LPARAM)edit.output.c_str())==-1)return false;
+ bool ok=finishEdit(target,layout,s,edit.output,snapshot,edit.undo);
+ recent.owner=(uintptr_t)field;
+ return ok;
+}
 static bool change(HWND target){
  unsigned snapshot=generation.load();
  if(previousGeneration!=snapshot)recent={};
  HKL currentLayout=GetKeyboardLayout(GetWindowThreadProcessId(target,nullptr));
+ HWND focus=focusedWindow(target); wchar_t name[32]{};
+ if(focus&&GetClassNameW(focus,name,32)&&!lstrcmpiW(name,L"Edit"))return classic(target,focus,currentLayout,snapshot);
  ComPtr<IUIAutomation> ui;
  if(FAILED(CoCreateInstance(__uuidof(CUIAutomation),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&ui))))return rejected(__LINE__);
  ComPtr<IUIAutomationElement> field;
@@ -90,20 +147,7 @@ static bool change(HWND target){
  if(!diff&&FAILED(range->Select()))return rejected(__LINE__);
  if(!same(target)||FAILED(field->get_CurrentHasKeyboardFocus(&focused))||!focused)return rejected(__LINE__);
  if(SendInput(UINT(events.size()),events.data(),sizeof(INPUT))!=events.size())return rejected(__LINE__);
- recent.remember((uintptr_t)target,s,out);
- previousGeneration=snapshot;
- auto restore=previousLayout;
- previousLayout=currentLayout;
- if(edit.undo&&restore){
-   PostMessageW(target,WM_INPUTLANGCHANGEREQUEST,0,(LPARAM)restore);
-   return true;
- }
- HKL layouts[64];
- int count=GetKeyboardLayoutList(64,layouts);
- for(int i=0;i<count;i++)if(PRIMARYLANGID(LOWORD((ULONG_PTR)layouts[i]))==(flip::targetRussian(out)?LANG_RUSSIAN:LANG_ENGLISH)){
-   PostMessageW(target,WM_INPUTLANGCHANGEREQUEST,0,(LPARAM)layouts[i]);break;
- }
- return true;
+ return finishEdit(target,currentLayout,s,out,snapshot,edit.undo);
 }
 static DWORD WINAPI worker(LPVOID arg){
  HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
