@@ -28,8 +28,30 @@ static bool checkBatch(){
  }
  return unicodeEvents(std::wstring(flip::limit-1,L'x')).size()==2*(flip::limit-1);
 }
+static bool checkIconAssets(){
+ HMODULE app=LoadLibraryExW(L"out\\KeyFlip.exe",nullptr,LOAD_LIBRARY_AS_DATAFILE);
+ if(!app)return false;
+ bool ok=true;
+ for(int resource=1;resource<=5;++resource){
+  for(int size:{16,20,24,32,48}){
+   auto icon=(HICON)LoadImageW(app,MAKEINTRESOURCEW(resource),IMAGE_ICON,size,size,0);
+   ICONINFO info{};
+   BITMAP bitmap{};
+   bool valid=icon&&GetIconInfo(icon,&info)&&info.hbmColor&&
+       GetObjectW(info.hbmColor,sizeof(bitmap),&bitmap)&&
+       bitmap.bmWidth==size&&bitmap.bmHeight==size;
+   if(info.hbmMask)DeleteObject(info.hbmMask);
+   if(info.hbmColor)DeleteObject(info.hbmColor);
+   if(icon)DestroyIcon(icon);
+   ok&=valid;
+  }
+ }
+ FreeLibrary(app);
+ return ok;
+}
 int main(){
  if(!checkBatch())return 11;
+ if(!checkIconAssets()){puts("Cannot decode bundled icon resources");return 12;}
  HWND w=CreateWindowExW(0,L"STATIC",L"KeyFlip test",WS_OVERLAPPEDWINDOW|WS_VISIBLE,20,20,500,130,nullptr,nullptr,nullptr,nullptr);
  HWND e=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,10,10,450,50,w,nullptr,nullptr,nullptr);
  SetForegroundWindow(w); SetFocus(e);pump(300);
