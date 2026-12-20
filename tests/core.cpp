@@ -58,6 +58,15 @@ struct Cases {
     check(L"привет мир and hello",L"привет мир and hello");
     check(L"выбери git status сейчас",L"выбери git status сейчас");
     check(L"открой https://site/ghbdtn потом",L"открой https://site/ghbdtn потом");
+    // No change for a long prefix; preserve both token and scan boundaries.
+    const std::wstring prefix(600,L'!');
+    check(prefix+L" привет мир ",prefix+L" привет мир ");
+    check(prefix+L" ghbdtn привет dtplt  ",prefix+L" привет привет везде  ");
+    const std::wstring fillers=L"а а а а а а а а а а а а а а а ";
+    check(L"ghbdtn "+fillers,L"привет "+fillers);
+    check(L"ghbdtn "+fillers+L"а ",L"ghbdtn "+fillers+L"а ");
+    const std::wstring longToken(65,L'я');
+    check(L"ghbdtn "+longToken+L" dtplt",L"ghbdtn "+longToken+L" везде");
     auto both=r.plan(1,L"j,yjdb yf нашем сайте и dtplt!");
     assert(both.russian());
     r.remember(1,L"j,yjdb yf нашем сайте и dtplt!",both.output);

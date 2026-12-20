@@ -64,6 +64,8 @@ struct Edit {
 };
 // The explicit gesture scans a bounded area, without retaining typed text.
 inline constexpr size_t smartSpan=128;
+inline constexpr size_t smartTokenSpan=64;
+inline constexpr size_t smartTokenLimit=16;
 struct Token {
     size_t begin,length;
     int language; // 0: Latin, 1: Cyrillic
@@ -81,36 +83,43 @@ inline bool protectedToken(std::wstring_view s){
     }
     return false;
 }
-inline Token analyzeToken(const std::wstring &s,size_t pos,size_t end){
-    auto token=s.substr(pos,end-pos);
+inline Token analyzeToken(std::wstring_view token,size_t pos){
     Token hit{pos,token.size(),-1,Guess::keep,false};
     // Keep an ordinary sentence terminator if it follows a recognizable
     // word, but do not strip a punctuation key inside a mistyped word.
     while(!token.empty()&&std::wstring_view(L"!?…").find(token.back())!=std::wstring_view::npos)
-        token.pop_back();
+        token.remove_suffix(1);
     if(token.empty()||protectedToken(token)||
        !std::all_of(token.begin(),token.end(),word))return hit;
     const bool latin=std::any_of(token.begin(),token.end(),en);
     const bool russian=std::any_of(token.begin(),token.end(),ru);
     if(latin==russian)return hit;
     hit.language=russian?1:0;
+    // scanRange has already bounded the token. Check both layouts without
+    // allocating owning strings for each suffix candidate.
+    wchar_t converted[smartTokenSpan];
+    const auto flippedQuality=[&](std::wstring_view sample){
+        std::copy(sample.begin(),sample.end(),converted);
+        convertInPlace(converted,sample.size());
+        return quality(std::wstring_view(converted,sample.size()));
+    };
     auto evidence=token;
     bool recognized=false;
     Quality from{},to{};
     for(;;){
         from=quality(evidence);
-        to=quality(convert(evidence));
+        to=flippedQuality(evidence);
         recognized=from.known||to.known;
         if(recognized||evidence.empty()||
            std::wstring_view(L",.:;").find(evidence.back())==std::wstring_view::npos)break;
-        evidence.pop_back();
+        evidence.remove_suffix(1);
     }
     const auto suffix=token.substr(evidence.size());
     if(recognized&&(russian||suffix.find_first_of(L":;")==std::wstring_view::npos))token=evidence;
     const auto &sample=recognized?evidence:token;
     if(!recognized&&token!=evidence){
         from=quality(token);
-        to=quality(convert(token));
+        to=flippedQuality(token);
     }
     hit.length=token.size();
     hit.decision=sample.empty()||(!std::any_of(sample.begin(),sample.end(),en)&&
@@ -121,26 +130,29 @@ inline Token analyzeToken(const std::wstring &s,size_t pos,size_t end){
 }
 inline Edit scanRange(const std::wstring &s){
     size_t end=s.size(), floor=end>smartSpan?end-smartSpan:0;
-    std::vector<Token> tokens;
-    while(end>floor&&tokens.size()<16){
+    const std::wstring_view view(s);
+    Token tokens[smartTokenLimit];
+    size_t count=0;
+    while(end>floor&&count<smartTokenLimit){
         while(end>floor&&space(s[end-1]))--end;
         size_t pos=end;
         while(pos>floor&&!space(s[pos-1])&&s[pos-1]!=L'\n'&&s[pos-1]!=L'\r')--pos;
         if(pos==end)break;
         if(pos==floor&&pos&&!space(s[pos-1])&&s[pos-1]!=L'\n'&&s[pos-1]!=L'\r')break;
-        if(end-pos>64)break;
-        tokens.push_back(analyzeToken(s,pos,end));
+        if(end-pos>smartTokenSpan)break;
+        tokens[count++]=analyzeToken(view.substr(pos,end-pos),pos);
         end=pos;
     }
-    std::wstring out=s;
+    unsigned changed=0;
+    static_assert(smartTokenLimit<=32);
     size_t left=s.size();
     int target=-1;
-    for(size_t i=0;i<tokens.size();){
+    for(size_t i=0;i<count;){
         const auto &last=tokens[i];
         if(last.decision!=Guess::change){++i;continue;}
         size_t stop=i+1;
         bool anchor=last.anchor;
-        while(stop<tokens.size()&&tokens[stop].decision==Guess::change&&tokens[stop].language==last.language){
+        while(stop<count&&tokens[stop].decision==Guess::change&&tokens[stop].language==last.language){
             anchor|=tokens[stop].anchor;
             ++stop;
         }
@@ -149,20 +161,28 @@ inline Edit scanRange(const std::wstring &s){
         if(anchor||i==0){
             if(target<0)target=1-last.language;
             for(size_t j=i;j<stop;++j){
-                const auto &t=tokens[j];
-                auto replacement=convert(s.substr(t.begin,t.length));
-                out.replace(t.begin,t.length,replacement);
-                left=t.begin;
+                changed|=1u<<j;
+                left=tokens[j].begin;
             }
         }
         i=stop;
     }
-    if(left<s.size())return {s.size()-left,out.substr(left),false,target};
+    if(changed){
+        auto out=s.substr(left);
+        for(size_t j=0;j<count;++j)if(changed&(1u<<j)){
+            const auto &t=tokens[j];
+            convertInPlace(out.data()+(t.begin-left),t.length);
+        }
+        return {s.size()-left,std::move(out),false,target};
+    }
     // Preserve the explicit single-token fallback for unknown words.
-    if(!tokens.empty()){
-        const auto &t=tokens.front();
-        if(t.decision==Guess::unsure)
-            return {s.size()-t.begin,convert(s.substr(t.begin,t.length))+s.substr(t.begin+t.length),false,1-t.language};
+    if(count){
+        const auto &t=tokens[0];
+        if(t.decision==Guess::unsure){
+            auto out=s.substr(t.begin);
+            convertInPlace(out.data(),t.length);
+            return {s.size()-t.begin,std::move(out),false,1-t.language};
+        }
     }
     return {};
 }

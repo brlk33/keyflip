@@ -11,6 +11,8 @@ jobs:
       - name: Build universal application and check layout engine
         run: |
           bash build-mac.sh
+          clang++ -std=c++17 tests/core.cpp -o out/core-test
+          out/core-test
           wc -c out/keyflip.app/Contents/MacOS/keyflip
           du -sk out/keyflip.app
       - name: Package test application
