@@ -102,7 +102,7 @@ Section
   WriteRegStr HKCU "${KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${KEY}" "DisplayName" "keyflip"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\keyflip.exe"
-  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.0.15"
+  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.0.16"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
 Section "Uninstall"
