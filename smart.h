@@ -11,38 +11,33 @@ inline uint32_t fingerprint(std::wstring_view word){
     return h;
 }
 struct Quality {bool known; double score;};
-inline Quality quality(std::wstring s){
+inline Quality quality(std::wstring_view s){
     if(s.empty())return {false,0};
     bool rus=ru(s.front());
     unsigned n=rus?34:27;
     auto data=rus?ruChars:enChars;
     unsigned state=0; double score=0;
-    for(auto &c:s){
+    uint32_t hash=2166136261u;
+    for(auto c:s){
         if(c>=L'A'&&c<=L'Z')c+=32;
         if(c>=L'А'&&c<=L'Я')c+=32;
         if(c==L'Ё')c=L'ё';
         if(rus?!ru(c):!en(c))return {false,0};
+        hash=(hash^uint32_t(c))*16777619u;
         unsigned next=c==L'ё'?33:c-(rus?L'а':L'a')+1;
         if(state)score+=data[state*n+next];
         state=(state%n)*n+next;
     }
     score+=data[state*n];
-    auto hash=fingerprint(s);
     bool known=rus?std::binary_search(std::begin(ruWords),std::end(ruWords),hash):
                    std::binary_search(std::begin(enWords),std::end(enWords),hash);
     return {known,score/s.size()};
 }
 enum class Guess {keep,change,unsure};
-inline Guess guess(const std::wstring &s){
-    if(s.empty())return Guess::keep;
-    bool a=false,b=false;
-    for(auto c:s){a|=en(c);b|=ru(c);}
-    if(a==b)return Guess::keep;
-    auto from=quality(s),to=quality(convert(s));
-    if(from.known&&to.known)return Guess::keep;
+inline Guess guess(size_t length,Quality from,Quality to){
     if(from.known)return Guess::keep;
-    if(to.known&&s.size()>=2)return Guess::change;
-    if(s.size()>=4&&to.score>from.score+18&&to.score>=29)return Guess::change;
+    if(to.known&&length>=2)return Guess::change;
+    if(length>=4&&to.score>from.score+18&&to.score>=29)return Guess::change;
     if(from.score>to.score+12)return Guess::keep;
     return Guess::unsure;
 }
@@ -88,8 +83,11 @@ inline Token analyzeToken(const std::wstring &s,size_t pos,size_t end){
     hit.language=russian?1:0;
     auto evidence=token;
     bool recognized=false;
+    Quality from{},to{};
     for(;;){
-        recognized=quality(evidence).known||quality(convert(evidence)).known;
+        from=quality(evidence);
+        to=quality(convert(evidence));
+        recognized=from.known||to.known;
         if(recognized||evidence.empty()||
            std::wstring_view(L",.:;").find(evidence.back())==std::wstring_view::npos)break;
         evidence.pop_back();
@@ -97,10 +95,15 @@ inline Token analyzeToken(const std::wstring &s,size_t pos,size_t end){
     const auto suffix=token.substr(evidence.size());
     if(recognized&&(russian||suffix.find_first_of(L":;")==std::wstring_view::npos))token=evidence;
     const auto &sample=recognized?evidence:token;
+    if(!recognized&&token!=evidence){
+        from=quality(token);
+        to=quality(convert(token));
+    }
     hit.length=token.size();
-    hit.decision=guess(sample);
+    hit.decision=sample.empty()||(!std::any_of(sample.begin(),sample.end(),en)&&
+        !std::any_of(sample.begin(),sample.end(),ru))?Guess::keep:guess(sample.size(),from,to);
     const auto letters=std::count_if(sample.begin(),sample.end(),[&](wchar_t c){return russian?ru(c):en(c);});
-    hit.anchor=hit.decision==Guess::change&&(letters>=4||(letters>=3&&quality(convert(sample)).known));
+    hit.anchor=hit.decision==Guess::change&&(letters>=4||(letters>=3&&to.known));
     return hit;
 }
 inline Edit scanRange(const std::wstring &s){
