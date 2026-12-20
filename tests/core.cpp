@@ -29,9 +29,20 @@ static void checkPackedWordIndex(){
     assert(!has(1)&&!has(0x00123457)&&!has(0x01000000)&&
            !has(0x7f000000)&&!has(0x80000001)&&!has(0xfffffffe));
 }
+static void checkPackedScoreRows(){
+    const uint16_t rows[]{0,0xffff,0x8007};
+    unsigned char scores[41]{1,0,0,0,2,91,37};
+    scores[7+33]=108;
+    assert(flip::scoreAt<34>(rows,scores,0,0)==91);
+    assert(flip::scoreAt<34>(rows,scores,0,33)==37);
+    assert(flip::scoreAt<34>(rows,scores,0,32)==0);
+    assert(flip::scoreAt<34>(rows,scores,1,33)==0);
+    assert(flip::scoreAt<34>(rows,scores,2,33)==108);
+}
 struct Cases {
  Cases(){
     checkPackedWordIndex();
+    checkPackedScoreRows();
     flip::Recent r;
     auto check=[&](std::wstring input,std::wstring expected){
         auto e=r.plan(1,input);

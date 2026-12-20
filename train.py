@@ -22,6 +22,43 @@ def emit_words(lang, words):
     assert offsets[-1]<=65535
     emit(lang+'WordOffsets',offsets,'uint16_t')
     emit(lang+'WordSuffixes',suffixes,'unsigned char')
+def pack_scores(scores,n):
+    packed=[]; offsets=[]; cache={}
+    mask_bytes=(n+7)//8
+    for b in range(0,len(scores),n):
+        row=tuple(scores[b:b+n])
+        if row not in cache:
+            vals=[x for x in row if x]
+            if not vals:
+                offset=0xffff
+            elif len(vals)+mask_bytes<n:
+                mask=sum(1<<j for j,x in enumerate(row) if x)
+                offset=len(packed)
+                packed.extend(mask.to_bytes(mask_bytes,'little'))
+                packed.extend(vals)
+            else:
+                offset=len(packed)|0x8000
+                packed.extend(row)
+            cache[row]=offset
+        offsets.append(cache[row])
+    assert len(packed)<0x7fff
+    # Lossless round trip of every entry, independent of row deduplication.
+    for begin,ref in enumerate(offsets):
+        if ref==0xffff:
+            decoded=[0]*n
+        elif ref&0x8000:
+            pos=ref&0x7fff
+            decoded=packed[pos:pos+n]
+        else:
+            mask=int.from_bytes(bytes(packed[ref:ref+mask_bytes]),'little')
+            i=ref+mask_bytes
+            decoded=[]
+            for j in range(n):
+                present=bool(mask&(1<<j))
+                decoded.append(packed[i] if present else 0)
+                i+=present
+        assert decoded==scores[begin*n:(begin+1)*n]
+    return offsets,packed
 Path('out').mkdir(exist_ok=True)
 with open('model.h','w') as out:
     print('// FrequencyWords 2018, adapted under CC BY-SA 4.0. See DATA.md.',file=out)
@@ -42,4 +79,6 @@ with open('model.h','w') as out:
             for a,b,c in zip(seq,seq[1:],seq[2:]):
                 counts[(a*n+b)*n+c]+=int(count)**.4
         emit_words(lang,words[:16000])
-        emit(lang+'Chars',[round(10*math.log(1+x)) for x in counts],'unsigned char')
+        offsets,scores=pack_scores([round(10*math.log(1+x)) for x in counts],n)
+        emit(lang+'ScoreRows',offsets,'uint16_t')
+        emit(lang+'Scores',scores,'unsigned char')

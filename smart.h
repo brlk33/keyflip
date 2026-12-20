@@ -24,11 +24,26 @@ inline bool containsWordHash(uint32_t hash,const uint16_t *offsets,const unsigne
     return false;
 }
 struct Quality {bool known; double score;};
-inline Quality quality(std::wstring_view s){
-    if(s.empty())return {false,0};
-    bool rus=ru(s.front());
-    unsigned n=rus?34:27;
-    auto data=rus?ruChars:enChars;
+template<unsigned N>
+inline unsigned char scoreAt(const uint16_t *rows,const unsigned char *scores,unsigned state,unsigned next){
+    const unsigned row=rows[state];
+    if(row==0xffff)return 0;
+    if(row&0x8000)return scores[(row&0x7fff)+next];
+    const auto *p=scores+row;
+    uint64_t mask=uint32_t(p[0])|(uint32_t(p[1])<<8)|(uint32_t(p[2])<<16)|(uint32_t(p[3])<<24);
+    if constexpr(N>32)mask|=uint64_t(p[4])<<32;
+    const uint64_t bit=uint64_t(1)<<next;
+    if(!(mask&bit))return 0;
+    // Rank of this column among occupied columns, portable without POPCNT.
+    uint64_t x=mask&(bit-1);
+    x-=(x>>1)&0x5555555555555555ULL;
+    x=(x&0x3333333333333333ULL)+((x>>2)&0x3333333333333333ULL);
+    x=(x+(x>>4))&0x0f0f0f0f0f0f0f0fULL;
+    return p[(N+7)/8+((x*0x0101010101010101ULL)>>56)];
+}
+template<unsigned N>
+inline Quality qualityImpl(std::wstring_view s,const uint16_t *rows,const unsigned char *scores){
+    constexpr bool rus=N==34;
     unsigned state=0; double score=0;
     uint32_t hash=2166136261u;
     for(auto c:s){
@@ -38,13 +53,18 @@ inline Quality quality(std::wstring_view s){
         if(rus?!ru(c):!en(c))return {false,0};
         hash=(hash^uint32_t(c))*16777619u;
         unsigned next=c==L'ё'?33:c-(rus?L'а':L'a')+1;
-        if(state)score+=data[state*n+next];
-        state=(state%n)*n+next;
+        if(state)score+=scoreAt<N>(rows,scores,state,next);
+        state=(state%N)*N+next;
     }
-    score+=data[state*n];
+    score+=scoreAt<N>(rows,scores,state,0);
     bool known=rus?containsWordHash(hash,ruWordOffsets,ruWordSuffixes):
                    containsWordHash(hash,enWordOffsets,enWordSuffixes);
     return {known,score/s.size()};
+}
+inline Quality quality(std::wstring_view s){
+    if(s.empty())return {false,0};
+    if(ru(s.front()))return qualityImpl<34>(s,ruScoreRows,ruScores);
+    return qualityImpl<27>(s,enScoreRows,enScores);
 }
 enum class Guess {keep,change,unsure};
 inline Guess guess(size_t length,Quality from,Quality to){
