@@ -104,8 +104,8 @@ static bool activeRussian(){
     CFRelease(active);
     return russian;
 }
-// If the dictionary cannot infer a span, the explicit gesture still flips
-// the last token. Other characters (digits, emoji, etc.) stay intact.
+// A negative smart decision is final for words, paths and addresses.
+// Preserve legacy manual handling of mixed scripts and punctuation keys.
 static flip::Edit manualPlan(const flip::Recent &state,pid_t pid,
                              const std::wstring &text,bool selected,bool russian){
     auto edit=state.plan(pid,text,selected);
@@ -117,6 +117,17 @@ static flip::Edit manualPlan(const flip::Recent &state,pid_t pid,
         while(begin&&!flip::space(text[begin-1])&&text[begin-1]!=L'\n'&&text[begin-1]!=L'\r')--begin;
     if(begin==end)return {};
     auto part=text.substr(begin);
+    if(!selected){
+        const auto token=std::wstring_view(text).substr(begin,end-begin);
+        if(token.find_first_of(L"/\\@_#=.")!=token.npos)return {};
+        bool latin=false,cyrillic=false,digit=false;
+        for(auto c:token){
+            latin|=flip::en(c);
+            cyrillic|=flip::ru(c);
+            digit|=c>=L'0'&&c<=L'9';
+        }
+        if(latin!=cyrillic&&!digit)return {};
+    }
     auto output=flip::convert(part);
     if(output==part&&!russian){
         constexpr std::wstring_view eng=L"[];',.`{}:\"<>~";
@@ -139,8 +150,11 @@ static NSString *readRange(AXUIElementRef el,CFRange range){
     return [text substringWithRange:NSMakeRange(range.location,range.length)];
 }
 static bool safeEdit(id app,id obj,pid_t pid,uint64_t generation){
-    return generation==editGeneration&&front()==pid&&!IsSecureEventInputEnabled()&&
-        [obj isEqual:focusedElement((__bridge AXUIElementRef)app,pid)];
+    if(generation!=editGeneration||front()!=pid||IsSecureEventInputEnabled())return false;
+    auto el=(__bridge AXUIElementRef)obj;
+    return [obj isEqual:focusedElement((__bridge AXUIElementRef)app,pid)]&&
+        ![attr(el,kAXSubroleAttribute) isEqual:@"AXSecureTextField"]&&
+        generation==editGeneration&&front()==pid&&!IsSecureEventInputEnabled();
 }
 // Some editors collapse a replaced selection to its start. Correct that
 // only while the same edit is current, never after other input or focus.
@@ -179,7 +193,7 @@ static void checkBatchPaste(id app,id obj,pid_t pid,CFRange range,flip::Edit edi
     NSString *expected=stringOf(edit.output);
     CFRange inserted=CFRangeMake(range.location,expected.length);
     const bool confirmed=current&&[readRange((__bridge AXUIElementRef)obj,inserted) isEqual:expected];
-    if(!confirmed&&retries&&board.changeCount==owner){
+    if(current&&!confirmed&&retries&&board.changeCount==owner){
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,50*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
             checkBatchPaste(app,obj,pid,range,edit,old,generation,board,owner,previous,retries-1);
         });
@@ -219,8 +233,10 @@ static bool pasteBatch(id app,id obj,pid_t pid,CFRange range,flip::Edit edit,
     if(ready){
         NSInteger owner=[board prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
         bool wrote=[board setString:stringOf(edit.output) forType:NSPasteboardTypeString];
-        if(wrote)owner=board.changeCount;
-        if(wrote&&front()==pid&&generation==editGeneration&&!IsSecureEventInputEnabled()&&
+        // The user may copy or change focus while the board is being written.
+        if(wrote&&board.changeCount==owner&&safeEdit(app,obj,pid,generation)&&
+           selection(el,selected)&&selected.location==range.location&&selected.length==range.length&&
+           [readRange(el,range) isEqual:stringOf(old)]&&safeEdit(app,obj,pid,generation)&&
            board.changeCount==owner){
             for(CGEventRef event:{down,up}){
                 CGEventSetFlags(event,kCGEventFlagMaskCommand);
@@ -332,6 +348,27 @@ static void finishEdit(id app,id obj,pid_t pid,CFRange range,flip::Edit edit,
     const bool rejected=result==kAXErrorAttributeUnsupported||result==kAXErrorNotImplemented;
     verifyEdit(app,obj,pid,range,edit,old,generation,false,rejected?0:3);
 }
+// A plain replacement cannot reconstruct multiple styles, links or attachments.
+static bool uniformText(NSAttributedString *rich){
+    if(!rich.length)return false;
+    NSRange run;
+    NSDictionary *style=[rich attributesAtIndex:0 effectiveRange:&run];
+    return run.length==rich.length&&!style[NSAttachmentAttributeName]&&!style[NSLinkAttributeName]&&
+        !style[(__bridge NSString *)kAXLinkTextAttribute]&&!style[(__bridge NSString *)kAXAttachmentTextAttribute];
+}
+
+static bool rangeSupportsPlainEdit(AXUIElementRef el,CFRange range,NSString *expected){
+    CFTypeRef value=nullptr;
+    auto err=AXUIElementCopyParameterizedAttributeValue(el,kAXAttributedStringForRangeParameterizedAttribute,
+        (__bridge CFTypeRef)axRange(range),&value);
+    // Plain controls need not implement attributed text. An inconclusive
+    // response from a supported rich-text provider is not safe to overwrite.
+    if(err==kAXErrorAttributeUnsupported||err==kAXErrorParameterizedAttributeUnsupported||
+       err==kAXErrorNotImplemented)return true;
+    if(err!=kAXErrorSuccess)return false;
+    id rich=CFBridgingRelease(value);
+    return [rich isKindOfClass:NSAttributedString.class]&&[[rich string] isEqual:expected]&&uniformText(rich);
+}
 // Whole-value writes are only safe in a plain, short input, with no
 // attachment or multiline content. Never do this in a rich edit document.
 static bool replacePlainValue(id app,id obj,pid_t pid,CFRange initial,CFRange range,
@@ -357,21 +394,19 @@ static bool replacePlainValue(id app,id obj,pid_t pid,CFRange initial,CFRange ra
              (__bridge CFTypeRef)axRange(CFRangeMake(0,before.length)),&attrValue)!=kAXErrorSuccess)return false;
         id rich=CFBridgingRelease(attrValue);
         if(![rich isKindOfClass:NSAttributedString.class]||![[rich string] isEqual:before])return false;
-        NSRange run;
-        NSDictionary *style=[rich attributesAtIndex:0 effectiveRange:&run];
-        if(run.length!=before.length||style[NSAttachmentAttributeName]||style[NSLinkAttributeName]||
-           style[(__bridge NSString *)kAXLinkTextAttribute]||style[(__bridge NSString *)kAXAttachmentTextAttribute])return false;
+        if(!uniformText(rich))return false;
     }
     CFRange check;
     if(!safeEdit(app,obj,pid,generation)||!selection(el,check)||check.location!=initial.location||check.length||
        ![attr(el,kAXValueAttribute) isEqual:before])return false;
     NSString *out=[[before substringToIndex:range.location] stringByAppendingString:stringOf(edit.output)];
     id caret=axRange(CFRangeMake(out.length,0));
+    if(!safeEdit(app,obj,pid,generation))return false;
     auto status=AXUIElementSetAttributeValue(el,kAXValueAttribute,(__bridge CFTypeRef)out);
     if(status==kAXErrorAttributeUnsupported||status==kAXErrorNotImplemented||status==kAXErrorIllegalArgument)return false;
     // Keep the text write and caret restore adjacent. Reading back the field
     // first adds a round trip during which the editor can paint the start.
-    if(status==kAXErrorSuccess&&generation==editGeneration&&front()==pid&&!IsSecureEventInputEnabled())
+    if(status==kAXErrorSuccess&&safeEdit(app,obj,pid,generation))
         AXUIElementSetAttributeValue(el,kAXSelectedTextRangeAttribute,(__bridge CFTypeRef)caret);
     if(!safeEdit(app,obj,pid,generation))return true;
     if([attr(el,kAXValueAttribute) isEqual:out]){
@@ -450,6 +485,10 @@ static bool change(){
 
     if(front()!=pid||IsSecureEventInputEnabled()||![obj isEqual:focusedElement(a,pid)]||
        !selection(el,check)||check.location!=initial.location||check.length!=initial.length)return false;
+    if(!rangeSupportsPlainEdit(el,range,stringOf(old))){
+        diagnostic(@"unsupported-formatting");
+        return false;
+    }
     const auto generation=++editGeneration;
     if(!selected&&!adobeTextEngine(pid)&&replacePlainValue(app,obj,pid,initial,range,edit,old,generation))return true;
 
@@ -458,7 +497,8 @@ static bool change(){
         // Don't highlight a suffix from the original snapshot if it moved.
         if(!selection(el,check)||check.location!=initial.location||check.length!=initial.length||
            ![readRange(el,range) isEqualToString:stringOf(old)]||!safeEdit(app,obj,pid,generation))return false;
-        AXUIElementSetAttributeValue(el,kAXSelectedTextRangeAttribute,(__bridge CFTypeRef)axRange(range));
+        if(AXUIElementSetAttributeValue(el,kAXSelectedTextRangeAttribute,
+           (__bridge CFTypeRef)axRange(range))!=kAXErrorSuccess)return false;
     }
     finishEdit(app,obj,pid,range,edit,old,generation,5);
     return true;
@@ -757,6 +797,9 @@ int main(int argc,char**argv){
            matchesSelection(target,target,nil,@"q🙂")||
            matchesSelection(target,target,@"x🙂",@"q🙂"))return 10;
         flip::Recent r;
+        for(auto token:{L"привет",L"hello",L"support@example.com",L"https://site/ghbdtn",L"SDK",L"ку"}){
+            if(manualPlan(r,1,token,false,false).length)return 11;
+        }
         auto forced=manualPlan(r,1,units(@"keep xyz123"),false,false);
         if(![stringOf(forced.output) isEqual:@"чня123"]||forced.length!=6)return 3;
         auto mixed=manualPlan(r,1,units(@"keep qя🙂"),false,false);

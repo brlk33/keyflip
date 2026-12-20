@@ -71,8 +71,10 @@ inline Guess guess(size_t length,Quality from,Quality to){
     if(from.known)return Guess::keep;
     if(to.known&&length>=2)return Guess::change;
     if(length>=4&&to.score>from.score+18&&to.score>=29)return Guess::change;
-    if(from.score>to.score+12)return Guess::keep;
-    return Guess::unsure;
+    // Retain a weaker correction at the caret only, using the existing
+    // confidence margin symmetrically. Never force a tie or a short acronym.
+    if(length>=4&&to.score>=42&&to.score>from.score+12)return Guess::unsure;
+    return Guess::keep;
 }
 struct Edit {
     size_t length=0;
@@ -211,8 +213,12 @@ inline Edit scanRange(const std::wstring &s){
         }
         return {s.size()-left,std::move(out),false,target};
     }
-    // Ambiguous tokens require an explicit selection. The hotkey alone
-    // must not force a plausible original or an acronym into another script.
+    if(count&&tokens[0].decision==Guess::unsure){
+        const auto &last=tokens[0];
+        auto out=s.substr(last.begin);
+        convertInPlace(out.data(),last.length);
+        return {s.size()-last.begin,std::move(out),false,1-last.language};
+    }
     return {};
 }
 struct Recent {

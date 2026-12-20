@@ -135,6 +135,12 @@ int main(){
  if(!check(L"ghbdtn",generation.load()))return 23;
  SendMessageW(e,EM_SETSEL,0,6);
  if(!check(L"привет",++generation))return 24;
- puts("UIA: RichEdit conversion, undo and selection passed");
+ SetWindowTextW(e,mixed.c_str());SendMessageW(e,EM_SETSEL,mixed.size(),mixed.size());
+ if(!check(L"и потом обнови на нашем сайте и везде!",++generation))return 25;
+ SetWindowTextW(e,L"ghbdtn");SendMessageW(e,EM_SETSEL,6,6);
+ if(!check(L"ghbdtn",generation.load()-1,false))return 26;
+ SendMessageW(e,EM_SETPASSWORDCHAR,L'*',0);
+ if(!check(L"ghbdtn",++generation,false))return 27;
+ puts("UIA: RichEdit conversion, undo, selection, mixed, stale and password passed");
  DestroyWindow(w);return 0;
 }

@@ -14,9 +14,10 @@ int main() {
         NSArray<NSPasteboardItem *> *saved=snapshotForBatchPaste(p);
         if(saved.count!=2)NSLog(@"Clipboard snapshot mismatch: captured %lu, actual items %lu; types %@", (unsigned long)saved.count, (unsigned long)p.pasteboardItems.count, [p.pasteboardItems valueForKey:@"types"]);
         assert(saved.count==2);
-        [p prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
+        const NSInteger prepared=[p prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
         assert([p setString:@"одним действием" forType:NSPasteboardTypeString]);
-        assert(restoreBatchPaste(p,p.changeCount,saved));
+        assert(prepared==p.changeCount);
+        assert(restoreBatchPaste(p,prepared,saved));
         assert(p.pasteboardItems.count==2);
         assert([[p.pasteboardItems[0] dataForType:NSPasteboardTypeRTF] isEqual:rtf]);
         assert([[p.pasteboardItems[1] stringForType:NSPasteboardTypeString] isEqual:@"second"]);

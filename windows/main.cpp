@@ -183,19 +183,24 @@ static bool change(HWND target,unsigned snapshot){
         SUCCEEDED(field->get_CurrentIsPassword(&secret))&&!secret&&
         SUCCEEDED(field->get_CurrentHasKeyboardFocus(&focused))&&focused;
  };
+ auto selectionMatches=[&](bool caret){
+    ComPtr<IUIAutomationTextRangeArray> selection;
+    ComPtr<IUIAutomationTextRange> current;
+    if(FAILED(pattern->GetSelection(&selection))||!selection||
+       FAILED(selection->get_Length(&n))||n!=1||
+       FAILED(selection->GetElement(0,&current))||!current)return false;
+    int start=0,end=0;
+    if(FAILED(current->CompareEndpoints(TextPatternRangeEndpoint_Start,range.Get(),
+           caret?TextPatternRangeEndpoint_End:TextPatternRangeEndpoint_Start,&start))||start||
+       FAILED(current->CompareEndpoints(TextPatternRangeEndpoint_End,range.Get(),
+           TextPatternRangeEndpoint_End,&end))||end)return false;
+    std::wstring contents;
+    return readRange(range.Get(),contents)&&contents==s&&focusedAndWritable()&&
+           generation==snapshot&&same(target);
+ };
  auto events=unicodeEvents(out);
- if(!focusedAndWritable()||generation!=snapshot)return rejected(__LINE__);
- if(!diff&&FAILED(range->Select()))return rejected(__LINE__);
- ComPtr<IUIAutomationTextRangeArray> selection;
- ComPtr<IUIAutomationTextRange> current;
- BOOL equal=FALSE;
- std::wstring selected;
- if(FAILED(pattern->GetSelection(&selection))||!selection||
-    FAILED(selection->get_Length(&n))||n!=1||
-    FAILED(selection->GetElement(0,&current))||!current||
-    FAILED(current->Compare(range.Get(),&equal))||!equal||
-    !readRange(current.Get(),selected)||selected!=s||
-    !focusedAndWritable()||generation!=snapshot||!same(target))return rejected(__LINE__);
+ if(!diff&&(!selectionMatches(true)||FAILED(range->Select())))return rejected(__LINE__);
+ if(!selectionMatches(false))return rejected(__LINE__);
  if(SendInput(UINT(events.size()),events.data(),sizeof(INPUT))!=events.size())return rejected(__LINE__);
  return finishEdit(target,currentLayout,s,out,snapshot,edit.undo,edit.russian());
 }
