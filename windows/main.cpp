@@ -124,6 +124,14 @@ static std::vector<INPUT> unicodeEvents(std::wstring_view out){
  }
  return events;
 }
+// Some RichEdit providers keep reporting IsPassword=false after
+// EM_SETPASSWORDCHAR. Consult the focused native control as well.
+static bool richEditWritable(HWND field){
+    DWORD_PTR mask=0;
+    return IsWindowEnabled(field)&&
+           !(GetWindowLongPtrW(field,GWL_STYLE)&(ES_PASSWORD|ES_READONLY))&&
+           SendMessageTimeoutW(field,EM_GETPASSWORDCHAR,0,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,180,&mask)&&!mask;
+}
 static bool change(HWND target,unsigned snapshot){
  // A newer key event may have arrived while this gesture was queued.
  if(generation!=snapshot||!same(target))return false;
@@ -131,6 +139,8 @@ static bool change(HWND target,unsigned snapshot){
  HKL currentLayout=GetKeyboardLayout(GetWindowThreadProcessId(target,nullptr));
  HWND focus=focusedWindow(target); wchar_t name[32]{};
  if(focus&&GetClassNameW(focus,name,32)&&!lstrcmpiW(name,L"Edit"))return classic(target,focus,currentLayout,snapshot);
+ const bool richEdit=_wcsnicmp(name,L"RichEdit",8)==0;
+ if(richEdit&&!richEditWritable(focus))return false;
  ComPtr<IUIAutomation> ui;
  if(FAILED(CoCreateInstance(__uuidof(CUIAutomation),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&ui))))return rejected(__LINE__);
  ComPtr<IUIAutomationElement> field;
@@ -151,7 +161,7 @@ static bool change(HWND target,unsigned snapshot){
     int moved=0;
     if(FAILED(range->MoveEndpointByUnit(TextPatternRangeEndpoint_Start,TextUnit_Character,-int(std::max<size_t>(129,recent.length)),&moved))||!moved)return rejected(__LINE__);
     if(!readRange(range.Get(),s))return rejected(__LINE__);
-    edit=recent.plan((uintptr_t)target,s);
+    edit=recent.plan((uintptr_t)focus,s);
     if(!edit.length||(!edit.undo&&edit.length>128))return rejected(__LINE__);
     auto first=s.size()-edit.length;
     auto length=int(edit.length);
@@ -161,7 +171,7 @@ static bool change(HWND target,unsigned snapshot){
     if(!readRange(range.Get(),check)||std::wstring_view(check)!=std::wstring_view(s).substr(first))return rejected(__LINE__);
     s.swap(check);
  }else if(!readRange(range.Get(),s))return rejected(__LINE__);
- if(diff)edit=recent.plan((uintptr_t)target,s,true);
+ if(diff)edit=recent.plan((uintptr_t)focus,s,true);
  const auto &out=edit.output;
  if(out==s||generation!=snapshot||!same(target))return rejected(__LINE__);
  // UIA TextPattern has no atomic replacement. Never replay characters
@@ -179,7 +189,7 @@ static bool change(HWND target,unsigned snapshot){
  const auto focusedAndWritable=[&]{
     BOOL enabled=FALSE;
     return generation==snapshot&&same(target)&&focusedWindow(target)==focus&&
-        SUCCEEDED(field->get_CurrentIsEnabled(&enabled))&&enabled&&
+        (!richEdit||richEditWritable(focus))&&SUCCEEDED(field->get_CurrentIsEnabled(&enabled))&&enabled&&
         SUCCEEDED(field->get_CurrentIsPassword(&secret))&&!secret&&
         SUCCEEDED(field->get_CurrentHasKeyboardFocus(&focused))&&focused;
  };
@@ -202,7 +212,9 @@ static bool change(HWND target,unsigned snapshot){
  if(!diff&&(!selectionMatches(true)||FAILED(range->Select())))return rejected(__LINE__);
  if(!selectionMatches(false))return rejected(__LINE__);
  if(SendInput(UINT(events.size()),events.data(),sizeof(INPUT))!=events.size())return rejected(__LINE__);
- return finishEdit(target,currentLayout,s,out,snapshot,edit.undo,edit.russian());
+ bool ok=finishEdit(target,currentLayout,s,out,snapshot,edit.undo,edit.russian());
+ recent.owner=(uintptr_t)focus;
+ return ok;
 }
 static DWORD WINAPI worker(LPVOID arg){
  HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);

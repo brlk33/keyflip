@@ -140,6 +140,7 @@ int main(){
  SetWindowTextW(e,L"ghbdtn");SendMessageW(e,EM_SETSEL,6,6);
  if(!check(L"ghbdtn",generation.load()-1,false))return 26;
  SendMessageW(e,EM_SETPASSWORDCHAR,L'*',0);
+ if(!(GetWindowLongPtrW(e,GWL_STYLE)&ES_PASSWORD)&&!SendMessageW(e,EM_GETPASSWORDCHAR,0,0))return 28;
  if(!check(L"ghbdtn",++generation,false))return 27;
  puts("UIA: RichEdit conversion, undo, selection, mixed, stale and password passed");
  DestroyWindow(w);return 0;
