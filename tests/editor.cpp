@@ -67,11 +67,51 @@ static bool checkDelayedSelection(){
  state=settleSelection([&]{++reads;return S::originalCaret;},[&]{++waits;});
  return state==S::originalCaret&&reads==9&&waits==8;
 }
+static bool clipboardText(HWND owner,const wchar_t *write,std::wstring *read){
+ if(!OpenClipboard(owner))return false;
+ bool ok=false;
+ if(write){
+    auto h=GlobalAlloc(GMEM_MOVEABLE,(wcslen(write)+1)*sizeof(wchar_t));
+    if(h){
+       if(auto p=GlobalLock(h)){
+          std::memcpy(p,write,(wcslen(write)+1)*sizeof(wchar_t));GlobalUnlock(h);
+          if(EmptyClipboard()&&SetClipboardData(CF_UNICODETEXT,h)){ok=true;h=nullptr;}
+       }
+       if(h)GlobalFree(h);
+    }
+ }else{
+    auto h=GetClipboardData(CF_UNICODETEXT);
+    if(auto p=h?static_cast<const wchar_t*>(GlobalLock(h)):nullptr){
+       *read=p;GlobalUnlock(h);ok=true;
+    }
+ }
+ CloseClipboard();return ok;
+}
+static bool checkClipboard(HWND owner){
+ std::wstring text;
+ if(!clipboardText(owner,L"before",nullptr))return false;
+ {
+    BatchClipboard staged(owner);
+    if(!staged.set(L"temporary",[]{return true;})||
+       !clipboardText(owner,nullptr,&text)||text!=L"temporary")return false;
+ }
+ if(!clipboardText(owner,nullptr,&text)||text!=L"before")return false;
+ {
+    BatchClipboard staged(owner);
+    if(staged.set(L"never",[]{return false;})||!clipboardText(owner,nullptr,&text)||text!=L"before")return false;
+ }
+ {
+    BatchClipboard staged(owner);
+    if(!staged.set(L"temporary",[]{return true;})||!clipboardText(owner,L"user copied",nullptr))return false;
+ }
+ return clipboardText(owner,nullptr,&text)&&text==L"user copied";
+}
 int main(){
  if(!checkDelayedSelection())return 35;
  if(!checkIconAssets()){puts("Cannot decode bundled icon resources");return 12;}
  HWND w=CreateWindowExW(0,L"STATIC",L"KeyFlip test",WS_OVERLAPPEDWINDOW|WS_VISIBLE,20,20,500,130,nullptr,nullptr,nullptr,nullptr);
  window=w;
+ if(!checkClipboard(w)){puts("Clipboard rollback test failed");return 36;}
  HWND e=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,10,10,450,50,w,nullptr,nullptr,nullptr);
  SetForegroundWindow(w); SetFocus(e);pump(300);
  if(GetForegroundWindow()!=w||GetFocus()!=e){puts("No desktop focus");return 2;}
