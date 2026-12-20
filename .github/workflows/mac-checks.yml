@@ -24,6 +24,12 @@ jobs:
         run: |
           clang++ -std=c++17 -fobjc-arc -framework AppKit tests/mac-batch-paste.mm -o out/batch-paste-test
           out/batch-paste-test
+      - name: Exercise local AppKit editing and private paste
+        run: |
+          clang++ -std=c++17 -fobjc-arc -framework Cocoa -framework Carbon -framework ServiceManagement tests/mac-editor.mm -o out/mac-editor
+          out/mac-editor
+          clang++ -std=c++17 -Os -I. tests/evaluation.cpp -o out/evaluation
+          LC_ALL=en_US.UTF-8 out/evaluation
       - name: Decode bundled icon resources with macOS ImageIO
         run: |
           sips -s format png out/keyflip.app/Contents/Resources/icon.icns --out out/decoded-app-icon.png
