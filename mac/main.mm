@@ -516,16 +516,55 @@ static bool change(){
     }];
     timer.tolerance=900;
 }
+-(NSString *)loginAgentPath {
+    return [@"~/Library/LaunchAgents/local.keyflip.login.plist" stringByExpandingTildeInPath];
+}
+-(void)configureLoginAgent:(BOOL)enable {
+    NSString *bundle=NSBundle.mainBundle.bundlePath;
+    if(![[bundle stringByDeletingLastPathComponent] isEqualToString:@"/Applications"])return;
+    NSString *path=[self loginAgentPath];
+    NSFileManager *fm=NSFileManager.defaultManager;
+    NSString *domain=[NSString stringWithFormat:@"gui/%u",getuid()];
+    if(enable){
+        if([fm fileExistsAtPath:path])return;
+        if(![fm createDirectoryAtPath:[path stringByDeletingLastPathComponent]
+            withIntermediateDirectories:YES attributes:nil error:nil])return;
+        NSDictionary *plist=@{@"Label":@"local.keyflip.login",@"RunAtLoad":@YES,
+            @"ProgramArguments":@[@"/usr/bin/open",@"-gj",bundle]};
+        NSData *bytes=[NSPropertyListSerialization dataWithPropertyList:plist
+            format:NSPropertyListXMLFormat_v1_0 options:0 error:nil];
+        if(![bytes writeToFile:path options:NSDataWritingAtomic error:nil])return;
+    }else{
+        if(![fm removeItemAtPath:path error:nil])return;
+    }
+    NSTask *task=[NSTask new];
+    task.executableURL=[NSURL fileURLWithPath:@"/bin/launchctl"];
+    task.arguments=enable?@[@"bootstrap",domain,path]:
+        @[@"bootout",[domain stringByAppendingString:@"/local.keyflip.login"]];
+    task.standardInput=NSFileHandle.fileHandleWithNullDevice;
+    task.standardOutput=NSFileHandle.fileHandleWithNullDevice;
+    task.standardError=NSFileHandle.fileHandleWithNullDevice;
+    [task launchAndReturnError:nil];
+}
+-(void)enableLogin {
+    SMAppService *service=SMAppService.mainAppService;
+    if(service.status==SMAppServiceStatusEnabled||service.status==SMAppServiceStatusRequiresApproval)return;
+    const auto status=service.status;
+    NSError *error=nil;
+    if(![service registerAndReturnError:&error]&&
+       status==SMAppServiceStatusNotFound&&service.status==SMAppServiceStatusNotFound)
+        [self configureLoginAgent:YES];
+}
 -(void)toggleLogin:(id)sender {
     SMAppService *service=SMAppService.mainAppService;
+    if([NSFileManager.defaultManager fileExistsAtPath:[self loginAgentPath]]){
+        [self configureLoginAgent:NO];
+        return;
+    }
     switch(service.status){
-        case SMAppServiceStatusEnabled:
-            [service unregisterAndReturnError:nil]; break;
-        case SMAppServiceStatusRequiresApproval:
-            [SMAppService openSystemSettingsLoginItems]; break;
-        case SMAppServiceStatusNotRegistered:
-            [service registerAndReturnError:nil]; break;
-        default: break;
+        case SMAppServiceStatusEnabled: [service unregisterAndReturnError:nil]; break;
+        case SMAppServiceStatusRequiresApproval: [SMAppService openSystemSettingsLoginItems]; break;
+        default: [self enableLogin]; break;
     }
 }
 -(void)clicked:(id)sender {
@@ -535,7 +574,8 @@ static bool change(){
         permissions.target=self;
         NSMenuItem *login=[menu addItemWithTitle:@"открывать при входе" action:@selector(toggleLogin:) keyEquivalent:@""];
         login.target=self;
-        login.state=SMAppService.mainAppService.status==SMAppServiceStatusEnabled?NSControlStateValueOn:NSControlStateValueOff;
+        login.state=(SMAppService.mainAppService.status==SMAppServiceStatusEnabled||
+                     [NSFileManager.defaultManager fileExistsAtPath:[self loginAgentPath]])?NSControlStateValueOn:NSControlStateValueOff;
         [menu addItemWithTitle:@"завершить keyflip" action:@selector(terminate:) keyEquivalent:@""];
         [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,-3) inView:self.item.button];return;
     }
@@ -563,11 +603,11 @@ static bool change(){
     [self.item.button sendActionOn:NSEventMaskLeftMouseUp|NSEventMaskRightMouseUp];
     NSUserDefaults *settings=NSUserDefaults.standardUserDefaults;
     if(![settings boolForKey:@"loginConfigured"]&&
-       ![NSFileManager.defaultManager fileExistsAtPath:[@"~/Library/LaunchAgents/local.keyflip.login.plist" stringByExpandingTildeInPath]] &&
        [[NSBundle.mainBundle.bundlePath stringByDeletingLastPathComponent] isEqualToString:@"/Applications"]){
-        SMAppService *service=SMAppService.mainAppService;
-        if(service.status==SMAppServiceStatusNotRegistered)[service registerAndReturnError:nil];
-        if(service.status==SMAppServiceStatusEnabled||service.status==SMAppServiceStatusRequiresApproval)
+        if(![NSFileManager.defaultManager fileExistsAtPath:[self loginAgentPath]])[self enableLogin];
+        if(SMAppService.mainAppService.status==SMAppServiceStatusEnabled||
+           SMAppService.mainAppService.status==SMAppServiceStatusRequiresApproval||
+           [NSFileManager.defaultManager fileExistsAtPath:[self loginAgentPath]])
             [settings setBool:YES forKey:@"loginConfigured"];
     }
     NSTimer *startupUpdate=[NSTimer scheduledTimerWithTimeInterval:60 repeats:NO block:^(NSTimer *t){
