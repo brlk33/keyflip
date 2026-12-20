@@ -154,7 +154,7 @@ static bool change(HWND target,unsigned snapshot){
  const auto &out=edit.output;
  if(out==s||!same(target)||FAILED(field->get_CurrentHasKeyboardFocus(&focused))||!focused)return rejected(__LINE__);
  if(generation!=snapshot)return rejected(__LINE__);
- const auto events=unicodeEvents(out);
+ auto events=unicodeEvents(out);
  if(generation!=snapshot)return rejected(__LINE__);
  if(!diff&&FAILED(range->Select()))return rejected(__LINE__);
  if(generation!=snapshot||!same(target)||FAILED(field->get_CurrentHasKeyboardFocus(&focused))||!focused||generation!=snapshot)return rejected(__LINE__);
