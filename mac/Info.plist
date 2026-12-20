@@ -6,8 +6,8 @@
 <key>CFBundleDisplayName</key><string>KeyFlip</string>
 <key>CFBundleIdentifier</key><string>local.keyflip.mac</string>
 <key>CFBundleIconFile</key><string>icon.icns</string>
-<key>CFBundleVersion</key><string>117</string>
-<key>CFBundleShortVersionString</key><string>1.0.17</string>
+<key>CFBundleVersion</key><string>118</string>
+<key>CFBundleShortVersionString</key><string>1.0.18</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>

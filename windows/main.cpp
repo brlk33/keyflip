@@ -133,6 +133,16 @@ static bool richEditWritable(HWND field){
            !(GetWindowLongPtrW(field,GWL_STYLE)&(ES_PASSWORD|ES_READONLY))&&
            SendMessageTimeoutW(field,EM_GETPASSWORDCHAR,0,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,180,&mask)&&!mask;
 }
+enum class SelectionState { invalid, originalCaret, requestedRange };
+// A provider may acknowledge Select before its editor commits the new range.
+// Wait only while the original caret is still verified, never select twice.
+template<class Read,class Delay> static SelectionState settleSelection(Read read,Delay delay){
+ for(int i=0;;++i){
+   const auto state=read();
+   if(state!=SelectionState::originalCaret||i==8)return state;
+   delay();
+ }
+}
 static bool change(HWND target,unsigned snapshot){
  // A newer key event may have arrived while this gesture was queued.
  if(generation!=snapshot||!same(target))return false;
@@ -196,25 +206,50 @@ static bool change(HWND target,unsigned snapshot){
         SUCCEEDED(field->get_CurrentIsPassword(&secret))&&!secret&&
         SUCCEEDED(field->get_CurrentHasKeyboardFocus(&focused))&&focused;
  };
- auto selectionMatches=[&](bool caret){
+ auto selectionState=[&]{
+    if(!focusedAndWritable())return SelectionState::invalid;
+    ComPtr<IUIAutomationElement> currentField;
+    BOOL sameField=FALSE;
+    if(FAILED(ui->GetFocusedElement(&currentField))||!currentField||
+       FAILED(ui->CompareElements(field.Get(),currentField.Get(),&sameField))||!sameField)
+        return SelectionState::invalid;
     ComPtr<IUIAutomationTextRangeArray> selection;
     ComPtr<IUIAutomationTextRange> current;
     if(FAILED(pattern->GetSelection(&selection))||!selection||
        FAILED(selection->get_Length(&n))||n!=1||
-       FAILED(selection->GetElement(0,&current))||!current)return false;
-    int start=0,end=0;
-    if(FAILED(current->CompareEndpoints(TextPatternRangeEndpoint_Start,range.Get(),
-           caret?TextPatternRangeEndpoint_End:TextPatternRangeEndpoint_Start,&start))||start||
-       FAILED(current->CompareEndpoints(TextPatternRangeEndpoint_End,range.Get(),
-           TextPatternRangeEndpoint_End,&end))||end)return false;
+       FAILED(selection->GetElement(0,&current))||!current)return SelectionState::invalid;
+    int endsAtEnd=0,startAtStart=0,startAtEnd=0;
+    if(FAILED(current->CompareEndpoints(TextPatternRangeEndpoint_End,range.Get(),
+           TextPatternRangeEndpoint_End,&endsAtEnd))||endsAtEnd||
+       FAILED(current->CompareEndpoints(TextPatternRangeEndpoint_Start,range.Get(),
+           TextPatternRangeEndpoint_Start,&startAtStart))||
+       FAILED(current->CompareEndpoints(TextPatternRangeEndpoint_Start,range.Get(),
+           TextPatternRangeEndpoint_End,&startAtEnd))||(startAtStart&&startAtEnd))
+        return SelectionState::invalid;
     std::wstring contents;
-    return readRange(range.Get(),contents)&&contents==s&&focusedAndWritable()&&
-           generation==snapshot&&same(target);
+    if(!readRange(range.Get(),contents)||contents!=s||!focusedAndWritable())return SelectionState::invalid;
+    return startAtEnd?SelectionState::requestedRange:SelectionState::originalCaret;
  };
  auto events=unicodeEvents(out);
- if(!diff&&(!selectionMatches(true)||FAILED(range->Select())))return rejected(__LINE__);
- if(!selectionMatches(false))return rejected(__LINE__);
- if(SendInput(UINT(events.size()),events.data(),sizeof(INPUT))!=events.size())return rejected(__LINE__);
+ if(events.empty())return rejected(__LINE__);
+ const auto restoreCaret=[&]{
+    if(diff||selectionState()!=SelectionState::requestedRange)return;
+    ComPtr<IUIAutomationTextRange> caret;
+    if(SUCCEEDED(range->Clone(&caret))&&caret&&
+       SUCCEEDED(caret->MoveEndpointByRange(TextPatternRangeEndpoint_Start,range.Get(),TextPatternRangeEndpoint_End))&&
+       selectionState()==SelectionState::requestedRange)caret->Select();
+ };
+ if(!diff){
+    if(selectionState()!=SelectionState::originalCaret)return rejected(__LINE__);
+    if(FAILED(range->Select())){restoreCaret();return rejected(__LINE__);}
+    if(settleSelection(selectionState,[]{Sleep(12);})!=SelectionState::requestedRange){
+        restoreCaret();return rejected(__LINE__);
+    }
+ }
+ if(selectionState()!=SelectionState::requestedRange){restoreCaret();return rejected(__LINE__);}
+ if(SendInput(UINT(events.size()),events.data(),sizeof(INPUT))!=events.size()){
+    restoreCaret();return rejected(__LINE__);
+ }
  bool ok=finishEdit(target,currentLayout,s,out,snapshot,edit.undo,edit.russian());
  recent.owner=(uintptr_t)focus;
  return ok;

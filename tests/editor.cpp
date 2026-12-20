@@ -67,7 +67,20 @@ static bool checkIconAssets(){
  FreeLibrary(app);
  return ok;
 }
+static bool checkDelayedSelection(){
+ using S=SelectionState;
+ int reads=0,waits=0;
+ auto state=settleSelection([&]{return ++reads<4?S::originalCaret:S::requestedRange;},[&]{++waits;});
+ if(state!=S::requestedRange||reads!=4||waits!=3)return false;
+ reads=waits=0;
+ state=settleSelection([&]{return ++reads<2?S::originalCaret:S::invalid;},[&]{++waits;});
+ if(state!=S::invalid||reads!=2||waits!=1)return false;
+ reads=waits=0;
+ state=settleSelection([&]{++reads;return S::originalCaret;},[&]{++waits;});
+ return state==S::originalCaret&&reads==9&&waits==8;
+}
 int main(){
+ if(!checkDelayedSelection())return 35;
  if(!checkBatch())return 11;
  if(!checkIconAssets()){puts("Cannot decode bundled icon resources");return 12;}
  HWND w=CreateWindowExW(0,L"STATIC",L"KeyFlip test",WS_OVERLAPPEDWINDOW|WS_VISIBLE,20,20,500,130,nullptr,nullptr,nullptr,nullptr);
