@@ -303,14 +303,18 @@ static bool replacePlainValue(id app,id obj,pid_t pid,CFRange initial,CFRange ra
     // edit while it could still be pending; verify on a later main-queue turn.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,25*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         if(!safeEdit(app,obj,pid,generation))return;
+        // Use one value snapshot for both branches. A second read can see a
+        // different editor state and disagree with the first comparison.
+        id current=attr(el,kAXValueAttribute);
         CFRange delayedCheck;
-        if([attr(el,kAXValueAttribute) isEqual:out]){
-            AXUIElementSetAttributeValue(el,kAXSelectedTextRangeAttribute,
-                (__bridge CFTypeRef)axRange(CFRangeMake(out.length,0)));
+        if([current isEqual:out]){
+            if(!safeEdit(app,obj,pid,generation))return;
+            AXUIElementSetAttributeValue(el,kAXSelectedTextRangeAttribute,(__bridge CFTypeRef)caret);
             verifyEdit(app,obj,pid,range,edit,old,generation,true,0);
             diagnostic(@"converted-without-selection");
-        }else if([attr(el,kAXValueAttribute) isEqual:before]&&selection(el,delayedCheck)&&
-                  delayedCheck.location==initial.location&&!delayedCheck.length){
+        }else if([current isEqual:before]&&selection(el,delayedCheck)&&
+                  delayedCheck.location==initial.location&&!delayedCheck.length&&
+                  safeEdit(app,obj,pid,generation)){
             AXUIElementSetAttributeValue(el,kAXSelectedTextRangeAttribute,(__bridge CFTypeRef)axRange(range));
             finishEdit(app,obj,pid,range,edit,old,generation,5);
         }
