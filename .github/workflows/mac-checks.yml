@@ -20,6 +20,11 @@ jobs:
           out/core-test
           wc -c out/keyflip.app/Contents/MacOS/keyflip
           du -sk out/keyflip.app
+      - name: Decode bundled icon resources with macOS ImageIO
+        run: |
+          sips -s format png out/keyflip.app/Contents/Resources/icon.icns --out out/decoded-app-icon.png
+          sips -s format png out/keyflip.app/Contents/Resources/tray-on.png --out out/decoded-tray-on.png
+          sips -s format png out/keyflip.app/Contents/Resources/tray-off.png --out out/decoded-tray-off.png
       - name: Package test application
         run: |
           ditto -c -k --keepParent out/keyflip.app out/keyflip-app.zip
