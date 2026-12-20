@@ -3,6 +3,7 @@
 #import <ServiceManagement/ServiceManagement.h>
 #include "../smart.h"
 #include <vector>
+#include "batch-paste.h"
 
 static flip::Gesture taps;
 static flip::Recent recent;
@@ -145,6 +146,83 @@ static void finishCaret(id app,id obj,pid_t pid,CFRange range,CFIndex end,
         finishCaret(app,obj,pid,range,end,generation,expected,false);
     });
 }
+// Adobe text engines can reflow after each synthetic input event. Wherever
+// AX exposes the real text selection, prefer one native range edit and, if
+// ignored, one paste instead of replaying Unicode keyboard events.
+static bool adobeTextEngine(pid_t pid) {
+    NSString *bundle = [NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier.lowercaseString;
+    for (NSString *name in @[@"com.adobe.photoshop", @"com.adobe.illustrator", @"com.adobe.indesign",
+                             @"com.adobe.aftereffects", @"com.adobe.premierepro"]) {
+        if ([bundle isEqual:name] || [bundle hasPrefix:[name stringByAppendingString:@"."]]) return true;
+    }
+    return false;
+}
+static bool batchPastePending;
+static void checkBatchPaste(id app,id obj,pid_t pid,CFRange range,flip::Edit edit,std::wstring old,
+                            uint64_t generation,NSPasteboard *board,NSInteger owner,
+                            NSArray<NSPasteboardItem *> *previous,unsigned retries) {
+    const bool current=safeEdit(app,obj,pid,generation);
+    NSString *expected=stringOf(edit.output);
+    CFRange inserted=CFRangeMake(range.location,expected.length);
+    const bool confirmed=current&&[readRange((__bridge AXUIElementRef)obj,inserted) isEqual:expected];
+    if(!confirmed&&retries&&board.changeCount==owner){
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,50*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            checkBatchPaste(app,obj,pid,range,edit,old,generation,board,owner,previous,retries-1);
+        });
+        return;
+    }
+    restoreBatchPaste(board,owner,previous);
+    batchPastePending=false;
+    if(!confirmed||!safeEdit(app,obj,pid,generation)){
+        diagnostic(@"batch-paste-not-confirmed");
+        return;
+    }
+    lastEnd=range.location+expected.length;
+    finishCaret(app,obj,pid,range,lastEnd,generation,expected,false);
+    recent.remember(pid,old,edit.output);
+    switchLayout(edit.russian(),edit.undo);
+    diagnostic(@"converted-by-one-paste");
+}
+static bool pasteBatch(id app,id obj,pid_t pid,CFRange range,flip::Edit edit,
+                       std::wstring old,uint64_t generation) {
+    if(batchPastePending)return false;
+    NSPasteboard *board=NSPasteboard.generalPasteboard;
+    const NSInteger oldOwner=board.changeCount;
+    auto previous=snapshotForBatchPaste(board);
+    if(!previous||board.changeCount!=oldOwner)return false;
+
+    // Create both events before touching the pasteboard. Target the PID,
+    // recheck the selected range, and never retry by typing after posting.
+    CGEventRef down=CGEventCreateKeyboardEvent(nullptr,kVK_ANSI_V,true);
+    CGEventRef up=CGEventCreateKeyboardEvent(nullptr,kVK_ANSI_V,false);
+    auto el=(__bridge AXUIElementRef)obj;
+    CFRange selected;
+    const bool ready=down&&up&&safeEdit(app,obj,pid,generation)&&
+        selection(el,selected)&&selected.location==range.location&&selected.length==range.length&&
+        [readRange(el,range) isEqual:stringOf(old)]&&safeEdit(app,obj,pid,generation)&&
+        board.changeCount==oldOwner;
+    bool posted=false;
+    if(ready){
+        NSInteger owner=[board prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
+        bool wrote=[board setString:stringOf(edit.output) forType:NSPasteboardTypeString];
+        if(wrote)owner=board.changeCount;
+        if(wrote&&front()==pid&&generation==editGeneration&&!IsSecureEventInputEnabled()&&
+           board.changeCount==owner){
+            for(CGEventRef event:{down,up}){
+                CGEventSetFlags(event,kCGEventFlagMaskCommand);
+                CGEventSetIntegerValueField(event,kCGEventSourceUserData,675432);
+                CGEventPostToPid(pid,event);
+            }
+            batchPastePending=posted=true;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,50*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                checkBatchPaste(app,obj,pid,range,edit,old,generation,board,owner,previous,29);
+            });
+        }else restoreBatchPaste(board,owner,previous);
+    }
+    if(down)CFRelease(down);
+    if(up)CFRelease(up);
+    return posted;
+}
 static void verifyEdit(id app,id obj,pid_t pid,CFRange range,flip::Edit edit,std::wstring old,
                        uint64_t generation,bool typed,unsigned retries){
     if(!safeEdit(app,obj,pid,generation))return;
@@ -171,6 +249,11 @@ static void verifyEdit(id app,id obj,pid_t pid,CFRange range,flip::Edit edit,std
        ![readRange(el,range) isEqual:stringOf(old)]||!safeEdit(app,obj,pid,generation)||
        !CGPreflightPostEventAccess()){
         diagnostic(@"replacement-not-confirmed");return;
+    }
+
+    if(adobeTextEngine(pid)){
+        if(!pasteBatch(app,obj,pid,range,edit,old,generation))diagnostic(@"batch-paste-skipped");
+        return;
     }
 
     for(NSUInteger at=0;at<expected.length;){
@@ -294,6 +377,7 @@ static bool replacePlainValue(id app,id obj,pid_t pid,CFRange initial,CFRange ra
     return true;
 }
 static bool change(){
+    if(batchPastePending)return false;
     if(!AXIsProcessTrusted()){diagnostic(@"needs-accessibility");return false;}
     if(IsSecureEventInputEnabled()){diagnostic(@"secure-input");return false;}
     pid_t pid=front();
@@ -339,7 +423,7 @@ static bool change(){
     if(front()!=pid||IsSecureEventInputEnabled()||![obj isEqual:focusedElement(a,pid)]||
        !selection(el,check)||check.location!=initial.location||check.length!=initial.length)return false;
     const auto generation=++editGeneration;
-    if(!selected&&replacePlainValue(app,obj,pid,initial,range,edit,old,generation))return true;
+    if(!selected&&!adobeTextEngine(pid)&&replacePlainValue(app,obj,pid,initial,range,edit,old,generation))return true;
 
     if(!selected)
         AXUIElementSetAttributeValue(el,kAXSelectedTextRangeAttribute,(__bridge CFTypeRef)axRange(range));
