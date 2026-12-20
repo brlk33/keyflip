@@ -105,46 +105,7 @@ static bool activeRussian(){
     CFRelease(active);
     return russian;
 }
-// A double Shift is an explicit request. Only expand to a smart phrase
-// when it changes the word at the caret. Otherwise flip this word alone.
-static flip::Edit manualPlan(const flip::Recent &state,pid_t pid,
-                             const std::wstring &text,bool selected,bool russian){
-    auto edit=state.plan(pid,text,selected);
-    if(edit.undo||(selected&&edit.output!=text))return edit;
-    size_t end=text.size();
-    while(end&&flip::space(text[end-1]))--end;
-    size_t begin=selected?0:end;
-    if(!selected)
-        while(begin&&!flip::space(text[begin-1])&&text[begin-1]!=L'\n'&&text[begin-1]!=L'\r')--begin;
-    if(begin==end)return {};
-    if(!selected){
-        const auto token=std::wstring_view(text).substr(begin,end-begin);
-        const size_t span=text.size()-begin;
-        if(edit.length>=span&&std::wstring_view(edit.output).substr(edit.length-span,token.size())!=token)
-            return edit;
-        // Don't interpret an address, path or handle as a single word.
-        if(token.find_first_of(L"/\\@_#=")!=token.npos||flip::dottedName(token))return {};
-        if(span>flip::smartSpan)return {};
-    }
-    auto part=text.substr(begin);
-    auto output=part;
-    size_t count=part.size();
-    if(!selected){
-        count=end-begin;
-        while(count>1&&std::wstring_view(L",.:;!?…").find(part[count-1])!=std::wstring_view::npos)
-            --count;
-    }
-    flip::convertInPlace(output.data(),count);
-    if(output==part&&!russian){
-        constexpr std::wstring_view eng=L"[];',.`{}:\"<>~";
-        constexpr std::wstring_view rus=L"хъжэбюёХЪЖЭБЮЁ";
-        for(auto &c:output){
-            auto pos=eng.find(c);
-            if(pos!=eng.npos)c=rus[pos];
-        }
-    }
-    return output==part?flip::Edit{}:flip::Edit{part.size(),output};
-}
+using flip::manualPlan;
 static NSString *readRange(AXUIElementRef el,CFRange range){
     CFTypeRef value=nullptr;
     auto err=AXUIElementCopyParameterizedAttributeValue(el,kAXStringForRangeParameterizedAttribute,

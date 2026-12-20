@@ -18,7 +18,7 @@
 #endif
 
 namespace kfupdate {
-inline constexpr wchar_t version[]=L"1.0.16";
+inline constexpr wchar_t version[]=L"1.0.17";
 constexpr wchar_t host[]=L"github.com";
 constexpr wchar_t release[]=L"/brlk33/keyflip/releases/";
 constexpr wchar_t uninstall[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\keyflip";

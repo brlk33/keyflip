@@ -49,6 +49,23 @@ struct Cases {
         auto result=input.substr(0,input.size()-e.length)+e.output;
         if(result!=expected){fprintf(stderr,"case failed line input length %d, span %d\n",int(input.size()),int(e.length));abort();}
     };
+    const auto atCaret=[&](const std::wstring &input,const std::wstring &expected,bool russian=false){
+        auto e=flip::manualPlan(r,1,input,false,russian);
+        assert(input.substr(0,input.size()-e.length)+e.output==expected);
+    };
+    assert(!r.plan(1,L"Z").length); // The old Windows route did nothing.
+    atCaret(L"Z",L"Я");
+    atCaret(L"Я",L"Z",true);
+    atCaret(L"keep SDK!  ",L"keep ЫВЛ!  ");
+    atCaret(L"keep xyz123",L"keep чня123");
+    atCaret(L"keep rjvgm.nth",L"keep компьютер");
+    atCaret(L"ghbdtn vbh",L"привет мир");
+    atCaret(L"keep https://site/ghbdtn",L"keep https://site/ghbdtn");
+    atCaret(L"keep support@example.com",L"keep support@example.com");
+    atCaret(L"keep title.psd",L"keep title.psd");
+    atCaret(L"keep 123",L"keep 123");
+    atCaret(L"keep\n",L"keep\n");
+    atCaret(std::wstring(129,L'z'),std::wstring(129,L'z'));
     check(L"zqwf сдщгв",L"яйца cloud");
     check(L"открой zqwf сдщгв ",L"открой яйца cloud ");
     check(L"уже привет world",L"уже привет world");

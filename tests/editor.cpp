@@ -125,7 +125,12 @@ int main(){
  SendMessageW(e,EM_SETPASSWORDCHAR,L'*',0);
  if(!check(L"ghbdtn",++generation,false))return 19;
  SendMessageW(e,EM_SETPASSWORDCHAR,0,0);
- puts("classic: stale text, rejected write and password checks passed");
+ SetWindowTextW(e,L"prefix Z!  tail");SendMessageW(e,EM_SETSEL,11,11);
+ if(!check(L"prefix Я!  tail",++generation))return 29;
+ SendMessageW(e,EM_GETSEL,(WPARAM)&start,(LPARAM)&end);
+ if(start!=11||end!=11)return 30;
+ if(!check(L"prefix Z!  tail",generation.load()))return 31;
+ puts("classic: explicit caret gesture, undo, stale text, rejected write and password checks passed");
  // RichEdit uses UI Automation instead of the classic EDIT path.
  if(!LoadLibraryW(L"Msftedit.dll"))return 20;
  e=CreateWindowExW(0,L"RICHEDIT50W",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,10,10,450,50,w,nullptr,nullptr,nullptr);
@@ -142,6 +147,12 @@ int main(){
  SendMessageW(e,EM_SETPASSWORDCHAR,L'*',0);
  if(!(GetWindowLongPtrW(e,GWL_STYLE)&ES_PASSWORD)&&!SendMessageW(e,EM_GETPASSWORDCHAR,0,0))return 28;
  if(!check(L"ghbdtn",++generation,false))return 27;
- puts("UIA: RichEdit conversion, undo, selection, mixed, stale and password passed");
+ SendMessageW(e,EM_SETPASSWORDCHAR,0,0);
+ SetWindowTextW(e,L"prefix Z!  tail");SendMessageW(e,EM_SETSEL,11,11);pump(80);
+ if(!check(L"prefix Я!  tail",++generation))return 32;
+ SendMessageW(e,EM_GETSEL,(WPARAM)&start,(LPARAM)&end);
+ if(start!=11||end!=11)return 33;
+ if(!check(L"prefix Z!  tail",generation.load()))return 34;
+ puts("UIA: RichEdit explicit caret gesture, undo, selection, mixed, stale and password passed");
  DestroyWindow(w);return 0;
 }

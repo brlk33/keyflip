@@ -81,7 +81,8 @@ static bool classic(HWND target, HWND field, HKL layout, unsigned snapshot){
  std::vector<wchar_t> text(end+1);
  if(msg(WM_GETTEXT,end+1,(LPARAM)text.data())!=end)return false;
  std::wstring s(text.data()+from,end-from);
- auto edit=recent.plan((uintptr_t)field,s,start!=end);
+ const bool russian=PRIMARYLANGID(LOWORD((ULONG_PTR)layout))==LANG_RUSSIAN;
+ auto edit=flip::manualPlan(recent,(uintptr_t)field,s,start!=end,russian);
  if(!edit.length||edit.length>s.size()||(!edit.undo&&start==end&&edit.length>128))return false;
  s.erase(0,s.size()-edit.length);
  if(edit.output==s)return false;
@@ -161,7 +162,8 @@ static bool change(HWND target,unsigned snapshot){
     int moved=0;
     if(FAILED(range->MoveEndpointByUnit(TextPatternRangeEndpoint_Start,TextUnit_Character,-int(std::max<size_t>(129,recent.length)),&moved))||!moved)return rejected(__LINE__);
     if(!readRange(range.Get(),s))return rejected(__LINE__);
-    edit=recent.plan((uintptr_t)focus,s);
+    const bool russian=PRIMARYLANGID(LOWORD((ULONG_PTR)currentLayout))==LANG_RUSSIAN;
+    edit=flip::manualPlan(recent,(uintptr_t)focus,s,false,russian);
     if(!edit.length||(!edit.undo&&edit.length>128))return rejected(__LINE__);
     auto first=s.size()-edit.length;
     auto length=int(edit.length);
@@ -171,7 +173,8 @@ static bool change(HWND target,unsigned snapshot){
     if(!readRange(range.Get(),check)||std::wstring_view(check)!=std::wstring_view(s).substr(first))return rejected(__LINE__);
     s.swap(check);
  }else if(!readRange(range.Get(),s))return rejected(__LINE__);
- if(diff)edit=recent.plan((uintptr_t)focus,s,true);
+ if(diff)edit=flip::manualPlan(recent,(uintptr_t)focus,s,true,
+                            PRIMARYLANGID(LOWORD((ULONG_PTR)currentLayout))==LANG_RUSSIAN);
  const auto &out=edit.output;
  if(out==s||generation!=snapshot||!same(target))return rejected(__LINE__);
  // UIA TextPattern has no atomic replacement. Never replay characters
