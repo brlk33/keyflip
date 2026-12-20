@@ -1,4 +1,4 @@
-// Default and second runs are development sets. Three arguments select validation.
+// Run without arguments for validation. dev1, dev2, dev3 are exploratory sets.
 // Compile against any revision with clang++ -std=c++17 -I<root> tests/evaluation.cpp
 #include "smart.h"
 #include <clocale>
@@ -20,7 +20,9 @@ struct Counts {
     void report(const char *label)const{printf("%s: %d / %d errors (%d unchanged)\n",label,wrong,total,skipped);}
 };
 
-int main(int argc,char **){
+int main(int argc,char **argv){
+    const string_view dataset=argc==1?"validation":argv[1];
+    if(dataset!="validation"&&dataset!="dev1"&&dataset!="dev2"&&dataset!="dev3")return 2;
     setlocale(LC_ALL,"");
     const wchar_t *development[]={
         L"киноведческий раскадровщица неуступчивостью переозвучивали неотсмотренный затонировала пересоберём отзеркаливать подкастеры субтитрирование",
@@ -62,8 +64,7 @@ int main(int argc,char **){
         L"Morgan Florian George Veronica Victoria Greta Vancouver Adelaide Utrecht Edinburgh",
         L"layers motionless interpolation rotoscoping trackpad shutter looping keyframes chromatic vectorscope"
     };
-    const bool finalSet=argc>1;
-    const auto &terms=argc>3?validation:argc>2?holdoutFinal:finalSet?holdout:development;
+    const auto &terms=dataset=="validation"?validation:dataset=="dev3"?holdoutFinal:dataset=="dev2"?holdout:development;
     Counts keep,miss,context,other;
     int unseen=0;
     for(auto line:terms){
@@ -86,13 +87,13 @@ int main(int argc,char **){
             context.test(L"начало "+wrong+L", и "+word+L" конец",L"начало "+word+L", и "+word+L" конец");
         }
     }
-    if(!finalSet)for(auto token:{L"я",L"мы",L"он",L"то",L"ну",L"ок",L"на",L"да",L"же",L"ли",L"a",L"I",L"on",L"to",L"hi",L"ok",L"be",L"AI",L"UX",L"VR",
+    if(dataset=="dev1")for(auto token:{L"я",L"мы",L"он",L"то",L"ну",L"ок",L"на",L"да",L"же",L"ли",L"a",L"I",L"on",L"to",L"hi",L"ok",L"be",L"AI",L"UX",L"VR",
                     L"résumé",L"Zoë",L"São",L"café",L"🎬",L"ВИДЕО",L"RAW",L"DNG",L"H.265",L"VFX",L"HD",L"MP4",
                     L"https://example.dev/one",L"demo@editor.org",L"C:\\clips\\new",L"/var/tmp/a",L"scene.mov",L"draft.prproj",L"editor.dev",L"@timeline"}){
         keep.test(token,token);
         other.test(wstring(token)+L" ghbdtn",wstring(token)+L" привет");
     }
-    if(argc>3){
+    if(dataset=="validation"){
         for(auto token:{L"ну",L"об",L"та",L"на",L"мы",L"ли",L"же",L"ах",L"за",L"ох",
                         L"me",L"on",L"go",L"is",L"ID",L"3D",L"CG",L"DV",L"PR",L"AE",
                         L"café",L"François",L"Łódź",L"áudio",L"🎛️",L"СТОП",L"RGB",L"HEVC",L"H.266",L"AV1",L"LUT",L"XML",
@@ -103,7 +104,7 @@ int main(int argc,char **){
         other.test(L"руддщ  📺\tтест ghbdtn",L"hello  📺\tтест привет");
         other.test(L"ghbdtn\nруддщ",L"ghbdtn\nhello");
         other.test(L"раз\r\nVJCRDF!",L"раз\r\nМОСКВА!");
-    }else if(argc>2){
+    }else if(dataset=="dev3"){
         for(auto token:{L"ты",L"так",L"жд",L"да",L"ил",L"со",L"их",L"ей",L"но",L"мы",
                         L"at",L"by",L"as",L"of",L"IT",L"QA",L"CD",L"FX",L"DJ",L"IO",
                         L"crème",L"Chloë",L"Renée",L"étude",L"🪄",L"ВЫХОД",L"MOV",L"EXR",L"H.263",L"AAC",L"SFX",L"JPG",
@@ -114,7 +115,7 @@ int main(int argc,char **){
         other.test(L"руддщ  🎧\tтест vbh",L"hello  🎧\tтест мир");
         other.test(L"ghbdtn\nцщкдв",L"ghbdtn\nworld");
         other.test(L"один\r\nGHBDTN!",L"один\r\nПРИВЕТ!");
-    }else if(finalSet){
+    }else if(dataset=="dev2"){
         for(auto token:{L"ты",L"за",L"ей",L"по",L"бы",L"от",L"не",L"уж",L"он",L"из",
                         L"us",L"we",L"no",L"or",L"IF",L"EU",L"TV",L"AM",L"FM",L"OS",
                         L"München",L"naïve",L"José",L"éclair",L"🧑‍💻",L"ТИТРЫ",L"HDR",L"AVC",L"H.264",L"AIFF",L"FPS",L"PNG",
@@ -126,9 +127,9 @@ int main(int argc,char **){
         other.test(L"dtplt\nруддщ",L"dtplt\nhello");
         other.test(L"abc\r\nVJCRDF!",L"abc\r\nМОСКВА!");
     }else{
-    other.test(L"руддщ\t🙂   мир\tghbdtn",L"hello\t🙂   мир\tпривет");
-    other.test(L"руддщ\nghbdtn",L"руддщ\nпривет");
-    other.test(L"раз\r\nGHBDTN!",L"раз\r\nПРИВЕТ!");
+        other.test(L"руддщ\t🙂   мир\tghbdtn",L"hello\t🙂   мир\tпривет");
+        other.test(L"руддщ\nghbdtn",L"руддщ\nпривет");
+        other.test(L"раз\r\nGHBDTN!",L"раз\r\nПРИВЕТ!");
     }
     printf("outside index: %d / 80\n",unseen);
     keep.report("false edits");miss.report("missed or malformed");

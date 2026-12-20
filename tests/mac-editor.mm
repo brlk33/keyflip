@@ -56,6 +56,17 @@ int main(){
         NSTextView *editor=[[NSTextView alloc] initWithFrame:window.contentView.bounds];
         [window.contentView addSubview:editor];
         [window makeFirstResponder:editor];
+        NSTextView *other=[NSTextView new];
+        NSSecureTextField *secret=[NSSecureTextField new];
+        assert(currentTarget(editor,editor,editGeneration));
+        assert(!currentTarget(editor,other,editGeneration));
+        assert(!currentTarget(editor,nil,editGeneration));
+        [window.contentView addSubview:secret];
+        assert(protectedField(secret.accessibilityRole,secret.accessibilitySubrole));
+        assert(protectedField(NSAccessibilityTextFieldRole,NSAccessibilitySecureTextFieldSubrole));
+        assert(!protectedField(editor.accessibilityRole,editor.accessibilitySubrole));
+        auto pending=editGeneration++;
+        assert(!currentTarget(editor,editor,pending));
         for(bool paste:{false,true}){
             exercise(editor,@"ghbdtn",@"привет",NSMakeRange(6,0),paste);
             exercise(editor,@"🙂 ghbdtn end",@"🙂 привет end",NSMakeRange(3,6),paste);

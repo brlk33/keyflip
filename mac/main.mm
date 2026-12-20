@@ -7,6 +7,7 @@
 
 static flip::Gesture taps;
 static flip::Recent recent;
+static id lastEditor;
 static CFIndex lastEnd=-1;
 static uint64_t editGeneration=0;
 static NSString *priorID;
@@ -116,7 +117,6 @@ static flip::Edit manualPlan(const flip::Recent &state,pid_t pid,
     if(!selected)
         while(begin&&!flip::space(text[begin-1])&&text[begin-1]!=L'\n'&&text[begin-1]!=L'\r')--begin;
     if(begin==end)return {};
-    auto part=text.substr(begin);
     if(!selected){
         const auto token=std::wstring_view(text).substr(begin,end-begin);
         if(token.find_first_of(L"/\\@_#=.")!=token.npos)return {};
@@ -128,6 +128,7 @@ static flip::Edit manualPlan(const flip::Recent &state,pid_t pid,
         }
         if(latin!=cyrillic&&!digit)return {};
     }
+    auto part=text.substr(begin);
     auto output=flip::convert(part);
     if(output==part&&!russian){
         constexpr std::wstring_view eng=L"[];',.`{}:\"<>~";
@@ -149,12 +150,20 @@ static NSString *readRange(AXUIElementRef el,CFRange range){
     if(![text isKindOfClass:NSString.class]||range.location+range.length>(CFIndex)[text length])return nil;
     return [text substringWithRange:NSMakeRange(range.location,range.length)];
 }
+static bool protectedField(id role,id subrole){
+    return !role||[role isEqual:NSAccessibilityUnknownRole]||
+           [subrole isEqual:NSAccessibilitySecureTextFieldSubrole];
+}
+static bool currentTarget(id original,id focused,uint64_t generation){
+    return generation==editGeneration&&[original isEqual:focused];
+}
 static bool safeEdit(id app,id obj,pid_t pid,uint64_t generation){
     if(generation!=editGeneration||front()!=pid||IsSecureEventInputEnabled())return false;
     auto el=(__bridge AXUIElementRef)obj;
-    return [obj isEqual:focusedElement((__bridge AXUIElementRef)app,pid)]&&
-        ![attr(el,kAXSubroleAttribute) isEqual:@"AXSecureTextField"]&&
-        generation==editGeneration&&front()==pid&&!IsSecureEventInputEnabled();
+    id focused=focusedElement((__bridge AXUIElementRef)app,pid);
+    return !protectedField(attr(el,kAXRoleAttribute),attr(el,kAXSubroleAttribute))&&
+           currentTarget(obj,focused,generation)&&
+           front()==pid&&!IsSecureEventInputEnabled();
 }
 // Some editors collapse a replaced selection to its start. Correct that
 // only while the same edit is current, never after other input or focus.
@@ -207,6 +216,7 @@ static void checkBatchPaste(id app,id obj,pid_t pid,CFRange range,flip::Edit edi
     }
     lastEnd=range.location+expected.length;
     finishCaret(app,obj,pid,range,lastEnd,generation,expected,false);
+    lastEditor=obj;
     recent.remember(pid,old,edit.output);
     switchLayout(edit.russian(),edit.undo);
     diagnostic(@"converted-by-one-paste");
@@ -261,6 +271,7 @@ static void verifyEdit(id app,id obj,pid_t pid,CFRange range,flip::Edit edit,std
     if([readRange(el,CFRangeMake(range.location,expected.length)) isEqual:expected]){
         lastEnd=range.location+expected.length;
         finishCaret(app,obj,pid,range,lastEnd,generation,expected,true);
+        lastEditor=obj;
         recent.remember(pid,old,edit.output);
         switchLayout(edit.russian(),edit.undo);
         if(typed){typingEditor=obj; typingEditorPID=pid;}
@@ -452,11 +463,11 @@ static bool change(){
     if(!obj){diagnostic(@"no-focused-element");return false;}
     AXUIElementRef el=(__bridge AXUIElementRef)obj;
     AXUIElementSetMessagingTimeout(el,0.12);
-    if([attr(el,kAXSubroleAttribute) isEqual:@"AXSecureTextField"])return false;
+    if(protectedField(attr(el,kAXRoleAttribute),attr(el,kAXSubroleAttribute)))return false;
     CFRange initial;
     if(!selection(el,initial)||initial.length>(CFIndex)flip::limit){diagnostic(@"no-selection-range");return false;}
     bool selected=initial.length>0;
-    if(!selected&&initial.location!=lastEnd)recent={};
+    if(recent.length&&(![lastEditor isEqual:obj]||initial.location+initial.length!=lastEnd))recent={};
     CFRange scope=initial;
     if(!selected){
         scope.length=std::min<CFIndex>(scope.location,std::max<size_t>(129,recent.length));
