@@ -16,6 +16,17 @@ static DWORD WINAPI runEdit(LPVOID request){
  bool ok=change(gesture.target,gesture.snapshot);
  CoUninitialize();return ok;
 }
+static WNDPROC originalEditProc;
+static HWND focusOnSelect;
+static LRESULT CALLBACK moveFocusOnSelect(HWND field,UINT msg,WPARAM wp,LPARAM lp){
+ const auto result=CallWindowProcW(originalEditProc,field,msg,wp,lp);
+ if(msg==EM_SETSEL&&focusOnSelect){
+  HWND next=focusOnSelect;
+  focusOnSelect=nullptr;
+  SetFocus(next);
+ }
+ return result;
+}
 static bool checkBatch(){
  const std::wstring source={L'я',L'\r',L'\n',L'\n',0xd83d,0xde42};
  const std::wstring expected={L'я',L'\r',L'\r',0xd83d,0xde42};
@@ -83,5 +94,18 @@ int main(){
  SetWindowTextW(e,L"ghbdtn");SendMessageW(e,EM_SETSEL,6,6);
  if(!check(L"ghbdtn",stale,false))return 9;
  if(!check(L"привет",generation.load()))return 10;
+ // Simulate an editor changing focus during KeyFlip's native selection,
+ // while its top-level window and keyboard generation remain unchanged.
+ HWND other=CreateWindowExW(0,L"EDIT",L"untouched",WS_CHILD|WS_VISIBLE,10,60,450,28,w,nullptr,nullptr,nullptr);
+ if(!other)return 13;
+ SetWindowTextW(e,L"ghbdtn");SendMessageW(e,EM_SETSEL,6,6);
+ originalEditProc=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(e,GWLP_WNDPROC,
+    reinterpret_cast<LONG_PTR>(moveFocusOnSelect)));
+ if(!originalEditProc)return 14;
+ focusOnSelect=other;
+ if(!check(L"ghbdtn",generation.load(),false)||GetFocus()!=other||focusOnSelect)return 15;
+ wchar_t otherText[20]{};
+ GetWindowTextW(other,otherText,20);
+ if(std::wstring_view(otherText)!=L"untouched")return 16;
  DestroyWindow(w);return 0;
 }

@@ -90,7 +90,8 @@ static bool classic(HWND target, HWND field, HKL layout, unsigned snapshot){
  if(a!=start||b!=end||!same(target)||generation!=snapshot||focusedWindow(target)!=field)return false;
  if(start==end)msg(EM_SETSEL,end-edit.length,end);
  msg(EM_GETSEL,(WPARAM)&a,(LPARAM)&b);
- if(a!=end-edit.length||b!=end||!same(target)||generation!=snapshot)return false;
+ // Selection messages can move focus within the same foreground window.
+ if(a!=end-edit.length||b!=end||!same(target)||generation!=snapshot||focusedWindow(target)!=field)return false;
  if(msg(EM_REPLACESEL,TRUE,(LPARAM)edit.output.c_str())==-1)return false;
  bool ok=finishEdit(target,layout,s,edit.output,snapshot,edit.undo,edit.russian());
  recent.owner=(uintptr_t)field;
