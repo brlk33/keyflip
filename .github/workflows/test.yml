@@ -51,6 +51,26 @@ jobs:
           if (Test-Path "$dir\KeyFlip.exe") { throw 'uninstall failed' }
       - name: Native Win32 selection and undo
         run: .\out\editor.exe
+      - uses: actions/checkout@v4
+        with:
+          ref: 6ee1f4a84229a728d57c5ea1c1c2483b9e3fb525
+          path: out/reference
+          persist-credentials: false
+      - name: Build comparison tag and process profiler
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
+          call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat"
+          cl /std:c++17 /EHsc tests\profile-win.cpp /Fe:out\profile.exe || exit /b 1
+          cd out\reference
+          mkdir out
+          cd windows
+          rc app.rc || exit /b 1
+          cl /std:c++17 /utf-8 /EHsc /O1 /GL /Gw /MT /DUNICODE /D_UNICODE main.cpp app.res user32.lib ole32.lib oleaut32.lib advapi32.lib gdi32.lib shell32.lib uuid.lib /Fe:..\out\KeyFlip.exe /link /SUBSYSTEM:WINDOWS /LTCG /OPT:REF,ICF || exit /b 1
+          "%ProgramFiles(x86)%\NSIS\makensis.exe" setup.nsi || exit /b 1
+      - name: Compare installation and self-test on the same runner
+        shell: pwsh
+        run: ./tests/profile-win.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: KeyFlipSetup
