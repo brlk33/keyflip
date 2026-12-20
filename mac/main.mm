@@ -105,12 +105,12 @@ static bool activeRussian(){
     CFRelease(active);
     return russian;
 }
-// A negative smart decision is final for words, paths and addresses.
-// Preserve legacy manual handling of mixed scripts and punctuation keys.
+// A double Shift is an explicit request. Only expand to a smart phrase
+// when it changes the word at the caret. Otherwise flip this word alone.
 static flip::Edit manualPlan(const flip::Recent &state,pid_t pid,
                              const std::wstring &text,bool selected,bool russian){
     auto edit=state.plan(pid,text,selected);
-    if(edit.length&&(edit.undo||edit.output!=text.substr(text.size()-edit.length)))return edit;
+    if(edit.undo||(selected&&edit.output!=text))return edit;
     size_t end=text.size();
     while(end&&flip::space(text[end-1]))--end;
     size_t begin=selected?0:end;
@@ -119,17 +119,22 @@ static flip::Edit manualPlan(const flip::Recent &state,pid_t pid,
     if(begin==end)return {};
     if(!selected){
         const auto token=std::wstring_view(text).substr(begin,end-begin);
-        if(token.find_first_of(L"/\\@_#=.")!=token.npos)return {};
-        bool latin=false,cyrillic=false,digit=false;
-        for(auto c:token){
-            latin|=flip::en(c);
-            cyrillic|=flip::ru(c);
-            digit|=c>=L'0'&&c<=L'9';
-        }
-        if(latin!=cyrillic&&!digit)return {};
+        const size_t span=text.size()-begin;
+        if(edit.length>=span&&std::wstring_view(edit.output).substr(edit.length-span,token.size())!=token)
+            return edit;
+        // Don't interpret an address, path or handle as a single word.
+        if(token.find_first_of(L"/\\@_#=")!=token.npos||flip::dottedName(token))return {};
+        if(span>flip::smartSpan)return {};
     }
     auto part=text.substr(begin);
-    auto output=flip::convert(part);
+    auto output=part;
+    size_t count=part.size();
+    if(!selected){
+        count=end-begin;
+        while(count>1&&std::wstring_view(L",.:;!?…").find(part[count-1])!=std::wstring_view::npos)
+            --count;
+    }
+    flip::convertInPlace(output.data(),count);
     if(output==part&&!russian){
         constexpr std::wstring_view eng=L"[];',.`{}:\"<>~";
         constexpr std::wstring_view rus=L"хъжэбюёХЪЖЭБЮЁ";
@@ -176,7 +181,9 @@ static void finishCaret(id app,id obj,pid_t pid,CFRange range,CFIndex end,
     const bool insertedSelection=pos.length&&(pos.length==range.length||pos.length==end-range.location);
     if(pos.location!=range.location||(pos.length&&!insertedSelection))return;
     if(![readRange(el,CFRangeMake(range.location,end-range.location)) isEqual:expected])return;
-    if(!safeEdit(app,obj,pid,generation))return;
+    CFRange check;
+    if(!safeEdit(app,obj,pid,generation)||!selection(el,check)||
+       check.location!=pos.location||check.length!=pos.length)return;
     AXUIElementSetAttributeValue(el,kAXSelectedTextRangeAttribute,
         (__bridge CFTypeRef)axRange(CFRangeMake(end,0)));
     if(retry)dispatch_after(dispatch_time(DISPATCH_TIME_NOW,25*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
@@ -192,6 +199,24 @@ static bool adobeTextEngine(pid_t pid) {
                              @"com.adobe.aftereffects", @"com.adobe.premierepro"]) {
         if ([bundle isEqual:name] || [bundle hasPrefix:[name stringByAppendingString:@"."]]) return true;
     }
+    return false;
+}
+// Only collapse a temporary selection that we created from a caret.
+// A failed operation must never clear the user's own selection.
+static uint64_t temporarySelectionGeneration=0;
+static void abandonSelection(id app,id obj,pid_t pid,CFRange range,const std::wstring &old,
+                             uint64_t generation,NSString *reason){
+    if(temporarySelectionGeneration==generation&&generation==editGeneration)
+        finishCaret(app,obj,pid,range,range.location+range.length,generation,stringOf(old),false);
+    diagnostic(reason);
+}
+static bool selectForEdit(id app,id obj,pid_t pid,CFRange range,const std::wstring &old,
+                          uint64_t generation){
+    if(!safeEdit(app,obj,pid,generation))return false;
+    temporarySelectionGeneration=generation;
+    if(AXUIElementSetAttributeValue((__bridge AXUIElementRef)obj,kAXSelectedTextRangeAttribute,
+        (__bridge CFTypeRef)axRange(range))==kAXErrorSuccess)return true;
+    abandonSelection(app,obj,pid,range,old,generation,@"selection-rejected");
     return false;
 }
 static bool batchPastePending;
@@ -211,7 +236,7 @@ static void checkBatchPaste(id app,id obj,pid_t pid,CFRange range,flip::Edit edi
     restoreBatchPaste(board,owner,previous);
     batchPastePending=false;
     if(!confirmed||!safeEdit(app,obj,pid,generation)){
-        diagnostic(@"batch-paste-not-confirmed");
+        abandonSelection(app,obj,pid,range,old,generation,@"batch-paste-not-confirmed");
         return;
     }
     lastEnd=range.location+expected.length;
@@ -284,16 +309,17 @@ static void verifyEdit(id app,id obj,pid_t pid,CFRange range,flip::Edit edit,std
         });
         return;
     }
-    if(typed){diagnostic(@"typing-not-confirmed");return;}
+    if(typed){abandonSelection(app,obj,pid,range,old,generation,@"typing-not-confirmed");return;}
     CFRange check;
     if(!selection(el,check)||check.location!=range.location||check.length!=range.length||
        ![readRange(el,range) isEqual:stringOf(old)]||!safeEdit(app,obj,pid,generation)||
        !CGPreflightPostEventAccess()){
-        diagnostic(@"replacement-not-confirmed");return;
+        abandonSelection(app,obj,pid,range,old,generation,@"replacement-not-confirmed");return;
     }
 
     if(adobeTextEngine(pid)){
-        if(!pasteBatch(app,obj,pid,range,edit,old,generation))diagnostic(@"batch-paste-skipped");
+        if(!pasteBatch(app,obj,pid,range,edit,old,generation))
+            abandonSelection(app,obj,pid,range,old,generation,@"batch-paste-skipped");
         return;
     }
 
@@ -305,7 +331,10 @@ static void verifyEdit(id app,id obj,pid_t pid,CFRange range,flip::Edit edit,std
         if(front()!=pid||IsSecureEventInputEnabled()||generation!=editGeneration)return;
         for(bool down:{true,false}){
             CGEventRef event=CGEventCreateKeyboardEvent(nullptr,0,down);
-            if(!event)return;
+            if(!event){
+                abandonSelection(app,obj,pid,range,old,generation,@"event-unavailable");
+                return;
+            }
             CGEventSetFlags(event,0);
             CGEventKeyboardSetUnicodeString(event,count,chars);
             CGEventSetIntegerValueField(event,kCGEventSourceUserData,675432);
@@ -334,16 +363,20 @@ static void finishEdit(id app,id obj,pid_t pid,CFRange range,flip::Edit edit,
     CFRange check;
     NSString *expected=stringOf(old);
     bool confirmed=false;
-    if(selection(el,check)&&check.location==range.location&&check.length==range.length){
+    const bool hasRange=selection(el,check);
+    if(hasRange&&check.location==range.location&&check.length==range.length){
         id selected=attr(el,kAXSelectedTextAttribute);
         confirmed=matchesSelection(check,range,selected?:readRange(el,range),expected);
     }
     if(!confirmed){
-        if(retries){
+        // Some clients collapse to the first character instead of selecting.
+        // Don't leave a misplaced caret there while waiting for retries.
+        const bool atStart=hasRange&&check.location==range.location&&!check.length;
+        if(retries&&!atStart){
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,30*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
                 finishEdit(app,obj,pid,range,edit,old,generation,retries-1);
             });
-        }else diagnostic(@"selection-not-confirmed");
+        }else abandonSelection(app,obj,pid,range,old,generation,@"selection-not-confirmed");
         return;
     }
     if(!safeEdit(app,obj,pid,generation))return;
@@ -444,7 +477,7 @@ static bool replacePlainValue(id app,id obj,pid_t pid,CFRange initial,CFRange ra
         }else if([current isEqual:before]&&selection(el,delayedCheck)&&
                   delayedCheck.location==initial.location&&!delayedCheck.length&&
                   safeEdit(app,obj,pid,generation)){
-            AXUIElementSetAttributeValue(el,kAXSelectedTextRangeAttribute,(__bridge CFTypeRef)axRange(range));
+            if(!selectForEdit(app,obj,pid,range,old,generation))return;
             finishEdit(app,obj,pid,range,edit,old,generation,5);
         }
     });
@@ -508,8 +541,7 @@ static bool change(){
         // Don't highlight a suffix from the original snapshot if it moved.
         if(!selection(el,check)||check.location!=initial.location||check.length!=initial.length||
            ![readRange(el,range) isEqualToString:stringOf(old)]||!safeEdit(app,obj,pid,generation))return false;
-        if(AXUIElementSetAttributeValue(el,kAXSelectedTextRangeAttribute,
-           (__bridge CFTypeRef)axRange(range))!=kAXErrorSuccess)return false;
+        if(!selectForEdit(app,obj,pid,range,old,generation))return false;
     }
     finishEdit(app,obj,pid,range,edit,old,generation,5);
     return true;
@@ -808,8 +840,12 @@ int main(int argc,char**argv){
            matchesSelection(target,target,nil,@"q🙂")||
            matchesSelection(target,target,@"x🙂",@"q🙂"))return 10;
         flip::Recent r;
-        for(auto token:{L"привет",L"hello",L"support@example.com",L"https://site/ghbdtn",L"SDK",L"ку"}){
+        for(auto token:{L"support@example.com",L"https://site/ghbdtn",L"title.psd"}){
             if(manualPlan(r,1,token,false,false).length)return 11;
+        }
+        for(NSString *sample in @[@"Z",@"z",@"Я",@"я",@"привет",@"hello",@"SDK"]){
+            auto input=units(sample);
+            if(manualPlan(r,1,input,false,false).output!=flip::convert(input))return 12;
         }
         auto forced=manualPlan(r,1,units(@"keep xyz123"),false,false);
         if(![stringOf(forced.output) isEqual:@"чня123"]||forced.length!=6)return 3;
