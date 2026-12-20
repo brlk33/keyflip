@@ -18,6 +18,10 @@ __FIELD__
 <script>
 window.addEventListener('load',()=>{
   const el=document.getElementById('sample');
+  let pasted=0,typed=0;
+  let update=()=>{document.title='KeyFlip-CI-caret-__MODE__ paste='+pasted+':typed='+typed;};
+  el.addEventListener('paste',()=>{++pasted;update();});
+  el.addEventListener('beforeinput',e=>{if(e.inputType==='insertText'){++typed;update();}});
   el.focus();
   if(el.tagName==='INPUT'){
     el.value='prefix Z! tail';

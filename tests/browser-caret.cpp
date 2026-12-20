@@ -20,6 +20,19 @@ int main(){
     if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)))return 1;
     ComPtr<IUIAutomation> ui;
     if(FAILED(CoCreateInstance(__uuidof(CUIAutomation),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&ui))))return 2;
+    window=CreateWindowExW(0,L"STATIC",L"",0,0,0,0,0,nullptr,nullptr,nullptr,nullptr);
+    if(!window||!OpenClipboard(window))return 7;
+    const wchar_t original[]=L"KeyFlip CI clipboard before paste";
+    auto sample=GlobalAlloc(GMEM_MOVEABLE,sizeof original);
+    if(!sample){CloseClipboard();return 8;}
+    auto data=GlobalLock(sample);
+    if(!data){GlobalFree(sample);CloseClipboard();return 8;}
+    std::memcpy(data,original,sizeof original);
+    GlobalUnlock(sample);
+    if(!EmptyClipboard()||!SetClipboardData(CF_UNICODETEXT,sample)){
+        GlobalFree(sample);CloseClipboard();return 9;
+    }
+    CloseClipboard();
     HWND target=nullptr;
     ComPtr<IUIAutomationElement> field;
     for(int i=0;i<60;++i){
@@ -38,6 +51,13 @@ int main(){
     if(!change(target,generation.load())){
         puts("A single gesture did not complete conversion");return 4;
     }
+    if(!OpenClipboard(window))return 10;
+    auto restored=GetClipboardData(CF_UNICODETEXT);
+    auto restoredText=restored?static_cast<const wchar_t*>(GlobalLock(restored)):nullptr;
+    const bool restoredOK=restoredText&&std::wstring_view(restoredText)==original;
+    if(restoredText)GlobalUnlock(restored);
+    CloseClipboard();
+    if(!restoredOK){puts("Previous clipboard text was not restored.");return 11;}
     ComPtr<IUIAutomationTextPattern> text;
     if(FAILED(field->GetCurrentPatternAs(UIA_TextPatternId,IID_PPV_ARGS(&text)))||!text)return 5;
     for(int i=0;i<40;++i){
@@ -56,7 +76,12 @@ int main(){
                    TextPatternRangeEndpoint_End,&diff))&&!diff&&
                SUCCEEDED(doc->MoveEndpointByRange(TextPatternRangeEndpoint_End,caret.Get(),
                    TextPatternRangeEndpoint_End))&&readRange(doc.Get(),prefix)&&prefix==L"prefix Я!"){
-                puts("One gesture converted the unselected word; the caret and suffix were preserved.");
+                wchar_t title[256]{};
+                GetWindowTextW(target,title,256);
+                if(std::wstring_view(title).find(L"paste=1:typed=0")==std::wstring_view::npos){
+                    Sleep(25);continue;
+                }
+                puts("One paste, zero typed characters; caret, suffix and clipboard preserved.");
                 return 0;
             }
         }

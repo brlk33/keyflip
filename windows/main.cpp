@@ -9,6 +9,7 @@
 #include <atomic>
 #include "../smart.h"
 #include "update.h"
+#include "batch-clipboard.h"
 using Microsoft::WRL::ComPtr;
 static HWND window;
 static NOTIFYICONDATAW tray{};
@@ -108,23 +109,6 @@ static bool classic(HWND target, HWND field, HKL layout, unsigned snapshot){
  recent.owner=(uintptr_t)field;
  return ok;
 }
-// Keep a single SendInput batch, but avoid reserving successively larger
-// buffers while preparing one long selection.
-static std::vector<INPUT> unicodeEvents(std::wstring_view out){
- std::vector<INPUT> events;
- events.reserve(2*out.size());
- for(size_t i=0;i<out.size();++i){
-    WCHAR c=out[i];
-    if(c=='\r'&&i+1<out.size()&&out[i+1]=='\n')++i;
-    if(c=='\n')c='\r';
-    for(int up=0;up<2;++up){
-      INPUT ev{};ev.type=INPUT_KEYBOARD;ev.ki.wScan=c;
-      ev.ki.dwFlags=KEYEVENTF_UNICODE|(up?KEYEVENTF_KEYUP:0);
-      events.push_back(ev);
-    }
- }
- return events;
-}
 // Some RichEdit providers keep reporting IsPassword=false after
 // EM_SETPASSWORDCHAR. Consult the focused native control as well.
 static bool richEditWritable(HWND field){
@@ -187,8 +171,8 @@ static bool change(HWND target,unsigned snapshot){
                             PRIMARYLANGID(LOWORD((ULONG_PTR)currentLayout))==LANG_RUSSIAN);
  const auto &out=edit.output;
  if(out==s||generation!=snapshot||!same(target))return rejected(__LINE__);
- // UIA TextPattern has no atomic replacement. Never replay characters
- // into Photoshop or an editor whose identity cannot be checked.
+ // UIA TextPattern has no write operation. Restrict clipboard paste to
+ // verifiable text fields; Photoshop needs its own live compatibility test.
  DWORD pid=0;
  GetWindowThreadProcessId(target,&pid);
  HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
@@ -230,8 +214,7 @@ static bool change(HWND target,unsigned snapshot){
     if(!readRange(range.Get(),contents)||contents!=s||!focusedAndWritable())return SelectionState::invalid;
     return startAtEnd?SelectionState::requestedRange:SelectionState::originalCaret;
  };
- auto events=unicodeEvents(out);
- if(events.empty())return rejected(__LINE__);
+ if(out.empty())return rejected(__LINE__);
  const auto restoreCaret=[&]{
     if(diff||selectionState()!=SelectionState::requestedRange)return;
     ComPtr<IUIAutomationTextRange> caret;
@@ -247,9 +230,32 @@ static bool change(HWND target,unsigned snapshot){
     }
  }
  if(selectionState()!=SelectionState::requestedRange){restoreCaret();return rejected(__LINE__);}
- if(SendInput(UINT(events.size()),events.data(),sizeof(INPUT))!=events.size()){
-    restoreCaret();return rejected(__LINE__);
+ BatchClipboard clipboard(window);
+ if(!clipboard.set(out,[&]{return generation==snapshot&&same(target)&&focusedWindow(target)==focus;})||
+    selectionState()!=SelectionState::requestedRange||!sendOnePaste()){
+    clipboard.restore();restoreCaret();return rejected(__LINE__);
  }
+ // Only remember undo and change layouts after the editor confirms the
+ // whole insertion and the collapsed caret. Never replay a failed paste.
+ const auto pasteLanded=[&]{
+    ComPtr<IUIAutomationTextRangeArray> selection;
+    ComPtr<IUIAutomationTextRange> cursor;
+    int count=0,delta=0,moved=0;
+    std::wstring actual;
+    return SUCCEEDED(pattern->GetSelection(&selection))&&selection&&
+       SUCCEEDED(selection->get_Length(&count))&&count==1&&
+       SUCCEEDED(selection->GetElement(0,&cursor))&&cursor&&
+       SUCCEEDED(cursor->CompareEndpoints(TextPatternRangeEndpoint_Start,cursor.Get(),TextPatternRangeEndpoint_End,&delta))&&!delta&&
+       SUCCEEDED(cursor->MoveEndpointByUnit(TextPatternRangeEndpoint_Start,TextUnit_Character,-int(out.size()),&moved))&&
+       readRange(cursor.Get(),actual)&&actual==out;
+ };
+ bool landed=false;
+ for(int i=0;i<24&&focusedAndWritable();++i){
+    if(pasteLanded()){landed=true;break;}
+    Sleep(8);
+ }
+ clipboard.restore();
+ if(!landed||!focusedAndWritable()){restoreCaret();return rejected(__LINE__);}
  bool ok=finishEdit(target,currentLayout,s,out,snapshot,edit.undo,edit.russian());
  recent.owner=(uintptr_t)focus;
  return ok;
