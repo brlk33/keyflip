@@ -1,0 +1,21 @@
+name: macOS checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build universal application and check layout engine
+        run: |
+          bash build-mac.sh
+          wc -c out/keyflip.app/Contents/MacOS/keyflip
+          du -sk out/keyflip.app
+      - name: Package test application
+        run: ditto -c -k --keepParent out/keyflip.app out/keyflip-app.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KeyFlip-Mac-Test
+          path: out/keyflip-app.zip
