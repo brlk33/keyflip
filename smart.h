@@ -212,19 +212,25 @@ struct Recent {
     uintptr_t owner=0;
     std::vector<std::pair<size_t,wchar_t>> corrections;
     void remember(uintptr_t id,const std::wstring &original,const std::wstring &result){
-        owner=id;length=result.size();hash=fingerprint(result);
         corrections.clear();
+        // Undo is defined for layout changes, which preserve the unit count.
+        if(original.size()!=result.size()){
+            owner=0;length=0;hash=0;
+            return;
+        }
+        owner=id;length=result.size();hash=fingerprint(result);
         auto inverse=convert(result);
         for(size_t i=0;i<original.size();i++)
             if(original[i]!=inverse[i])corrections.emplace_back(i,original[i]);
     }
     Edit plan(uintptr_t id,const std::wstring &s,bool selected=false)const{
         if(owner==id&&length&&length<=s.size()&&(!selected||length==s.size())){
-            auto part=s.substr(s.size()-length);
+            auto part=std::wstring_view(s).substr(s.size()-length);
             if(fingerprint(part)==hash){
-                auto original=convert(part);
-                for(auto p:corrections)original[p.first]=p.second;
-                return {length,original,true};
+                std::wstring original(part);
+                convertInPlace(original.data(),original.size());
+                for(const auto &p:corrections)original[p.first]=p.second;
+                return {length,std::move(original),true};
             }
         }
         if(selected)return {s.size(),convert(s)};

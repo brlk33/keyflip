@@ -93,6 +93,16 @@ struct Cases {
     check(L"яйца cloud",L"zqwf сдщгв");
     assert(r.plan(1,L"яйца cloud").undo);
     assert(!r.plan(2,L"яйца cloud").undo);
+    const std::wstring selection=std::wstring(flip::limit-2,L'x')+L"яц";
+    auto converted=r.plan(1,selection,true);
+    r.remember(1,selection,converted.output);
+    auto undone=r.plan(1,converted.output,true);
+    assert(undone.undo&&undone.length==selection.size()&&undone.output==selection);
+    assert(!r.plan(1,L"wrong "+converted.output,true).undo);
+    auto suffixUndo=r.plan(1,L"keep "+converted.output);
+    assert(suffixUndo.undo&&suffixUndo.length==selection.size()&&suffixUndo.output==selection);
+    r.remember(1,L"longer",L"x");
+    assert(!r.length&&!r.plan(1,converted.output,true).undo);
     assert(r.plan(1,L"hello мир",true).output==L"руддщ vbh");
  }
 } cases;
