@@ -7,6 +7,7 @@
 static flip::Gesture taps;
 static flip::Recent recent;
 static CFIndex lastEnd=-1;
+static uint64_t editGeneration=0;
 static NSString *priorID;
 static NSString *lastRU;
 
@@ -52,107 +53,342 @@ static void switchLayout(bool russian, bool undo){
         if([sourceID(s) isEqualToString:name]&&TISSelectInputSource(s)==noErr)return;
     }
 }
+// Diagnostic state contains only permission flags and operation results.
+static void diagnostic(NSString *stage){
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    [defaults setObject:@{@"stage":stage,@"accessibility":@(AXIsProcessTrusted()),@"input":@(CGPreflightListenEventAccess()),@"secure":@(IsSecureEventInputEnabled())} forKey:@"keyflipDiagnostic"];
+
+}
 static pid_t front(){return NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;}
+// Some editors expose their focused control on the system object or the
+// window, but not on the application object. Never edit an unfocused control.
+static id focusedElement(AXUIElementRef app,pid_t pid){
+    auto owned=[pid](id obj)->bool{
+        if(!obj||CFGetTypeID((__bridge CFTypeRef)obj)!=AXUIElementGetTypeID())return false;
+        pid_t owner=0;
+        return AXUIElementGetPid((__bridge AXUIElementRef)obj,&owner)==kAXErrorSuccess&&owner==pid;
+    };
+    id obj=attr(app,kAXFocusedUIElementAttribute);
+    if(owned(obj))return obj;
+    __attribute__((objc_precise_lifetime)) id system=CFBridgingRelease(AXUIElementCreateSystemWide());
+    auto sys=(__bridge AXUIElementRef)system;
+    AXUIElementSetMessagingTimeout(sys,0.12);
+    obj=attr(sys,kAXFocusedUIElementAttribute);
+    if(owned(obj))return obj;
+    id window=attr(app,kAXFocusedWindowAttribute);
+    if(!owned(window))return nil;
+    obj=attr((__bridge AXUIElementRef)window,kAXFocusedUIElementAttribute);
+    return owned(obj)?obj:nil;
+}
+static bool activeRussian(){
+    TISInputSourceRef active=TISCopyCurrentKeyboardInputSource();
+    if(!active)return false;
+    bool russian=[sourceID(active) containsString:@"Russian"];
+    CFRelease(active);
+    return russian;
+}
+// If the dictionary cannot infer a span, the explicit gesture still flips
+// the last token. Other characters (digits, emoji, etc.) stay intact.
+static flip::Edit manualPlan(const flip::Recent &state,pid_t pid,
+                             const std::wstring &text,bool selected,bool russian){
+    auto edit=state.plan(pid,text,selected);
+    if(edit.length&&(edit.undo||edit.output!=text.substr(text.size()-edit.length)))return edit;
+    size_t end=text.size();
+    while(end&&flip::space(text[end-1]))--end;
+    size_t begin=selected?0:end;
+    if(!selected)
+        while(begin&&!flip::space(text[begin-1])&&text[begin-1]!=L'\n'&&text[begin-1]!=L'\r')--begin;
+    if(begin==end)return {};
+    auto part=text.substr(begin);
+    auto output=flip::convert(part);
+    if(output==part&&!russian){
+        constexpr std::wstring_view eng=L"[];',.`{}:\"<>~";
+        constexpr std::wstring_view rus=L"хъжэбюёХЪЖЭБЮЁ";
+        for(auto &c:output){
+            auto pos=eng.find(c);
+            if(pos!=eng.npos)c=rus[pos];
+        }
+    }
+    return output==part?flip::Edit{}:flip::Edit{part.size(),output};
+}
+static NSString *readRange(AXUIElementRef el,CFRange range){
+    CFTypeRef value=nullptr;
+    auto err=AXUIElementCopyParameterizedAttributeValue(el,kAXStringForRangeParameterizedAttribute,
+        (__bridge CFTypeRef)axRange(range),&value);
+    id str=err==kAXErrorSuccess?CFBridgingRelease(value):nil;
+    if([str isKindOfClass:NSString.class]&&[str length]==(NSUInteger)range.length)return str;
+    id text=attr(el,kAXValueAttribute);
+    if(![text isKindOfClass:NSString.class]||range.location+range.length>(CFIndex)[text length])return nil;
+    return [text substringWithRange:NSMakeRange(range.location,range.length)];
+}
+static bool safeEdit(id app,id obj,pid_t pid,uint64_t generation){
+    return generation==editGeneration&&front()==pid&&!IsSecureEventInputEnabled()&&
+        [obj isEqual:focusedElement((__bridge AXUIElementRef)app,pid)];
+}
+static void verifyEdit(id app,id obj,pid_t pid,CFRange range,flip::Edit edit,std::wstring old,
+                       uint64_t generation,bool typed,unsigned retries){
+    if(!safeEdit(app,obj,pid,generation))return;
+    AXUIElementRef el=(__bridge AXUIElementRef)obj;
+    NSString *expected=stringOf(edit.output);
+    if([readRange(el,CFRangeMake(range.location,expected.length)) isEqual:expected]){
+        lastEnd=range.location+expected.length;
+        recent.remember(pid,old,edit.output);
+        switchLayout(flip::targetRussian(edit.output),edit.undo);
+        diagnostic(@"converted-verified");
+        return;
+    }
+    if(retries){
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,25*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            verifyEdit(app,obj,pid,range,edit,old,generation,typed,retries-1);
+        });
+        return;
+    }
+    if(typed){diagnostic(@"typing-not-confirmed");return;}
+    CFRange check;
+    if(!selection(el,check)||check.location!=range.location||check.length!=range.length||
+       ![readRange(el,range) isEqual:stringOf(old)]||!safeEdit(app,obj,pid,generation)||
+       !CGPreflightPostEventAccess()){
+        diagnostic(@"replacement-not-confirmed");return;
+    }
+    diagnostic(@"typing-replacement");
+    for(NSUInteger at=0;at<expected.length;){
+        UniChar chars[20];
+        NSUInteger count=MIN(20,expected.length-at);
+        if(count>1&&CFStringIsSurrogateHighCharacter([expected characterAtIndex:at+count-1]))--count;
+        [expected getCharacters:chars range:NSMakeRange(at,count)];
+        if(front()!=pid||IsSecureEventInputEnabled()||generation!=editGeneration)return;
+        for(bool down:{true,false}){
+            CGEventRef event=CGEventCreateKeyboardEvent(nullptr,0,down);
+            if(!event)return;
+            CGEventSetFlags(event,0);
+            CGEventKeyboardSetUnicodeString(event,count,chars);
+            CGEventSetIntegerValueField(event,kCGEventSourceUserData,675432);
+            CGEventPostToPid(pid,event);
+            CFRelease(event);
+        }
+        at+=count;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,25*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        verifyEdit(app,obj,pid,range,edit,old,generation,true,5);
+    });
+}
+static void finishEdit(id app,id obj,pid_t pid,CFRange range,flip::Edit edit,
+                       std::wstring old,uint64_t generation,unsigned retries){
+    if(generation!=editGeneration||front()!=pid||IsSecureEventInputEnabled()||
+       ![obj isEqual:focusedElement((__bridge AXUIElementRef)app,pid)])return;
+    AXUIElementRef el=(__bridge AXUIElementRef)obj;
+    CFRange check;
+    id selected=attr(el,kAXSelectedTextAttribute);
+    if(!selection(el,check)||check.location!=range.location||check.length!=range.length||
+       (selected&&![selected isEqual:stringOf(old)])){
+        if(retries){
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,30*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                finishEdit(app,obj,pid,range,edit,old,generation,retries-1);
+            });
+        }else diagnostic(@"selection-not-confirmed");
+        return;
+    }
+    NSString *out=stringOf(edit.output);
+    diagnostic(@"replacing-text");
+    AXUIElementSetAttributeValue(el,kAXSelectedTextAttribute,(__bridge CFTypeRef)out);
+    verifyEdit(app,obj,pid,range,edit,old,generation,false,3);
+}
 static bool change(){
-    if(IsSecureEventInputEnabled())return false;
+    if(IsSecureEventInputEnabled()){diagnostic(@"secure-input");return false;}
     pid_t pid=front();
     if(pid<=0||pid==getpid())return false;
      __attribute__((objc_precise_lifetime)) id app=CFBridgingRelease(AXUIElementCreateApplication(pid));
     AXUIElementRef a=(__bridge AXUIElementRef)app;
     AXUIElementSetMessagingTimeout(a,0.12);
-     __attribute__((objc_precise_lifetime)) id obj=attr(a,kAXFocusedUIElementAttribute);
-    if(!obj)return false;
+     __attribute__((objc_precise_lifetime)) id obj=focusedElement(a,pid);
+    if(!obj){diagnostic(@"no-focused-element");return false;}
     AXUIElementRef el=(__bridge AXUIElementRef)obj;
     AXUIElementSetMessagingTimeout(el,0.12);
     if([attr(el,kAXSubroleAttribute) isEqual:@"AXSecureTextField"])return false;
     CFRange initial;
-    if(!selection(el,initial)||initial.length>(CFIndex)flip::limit)return false;
+    if(!selection(el,initial)||initial.length>(CFIndex)flip::limit){diagnostic(@"no-selection-range");return false;}
     bool selected=initial.length>0;
     if(!selected&&initial.location!=lastEnd)recent={};
     CFRange scope=initial;
     if(!selected){
         scope.length=std::min<CFIndex>(scope.location,std::max<size_t>(129,recent.length));
-        if(!scope.length)return false;
+        if(!scope.length){diagnostic(@"empty-prefix");return false;}
         scope.location-=scope.length;
     }
     id raw=nil;
     if(selected)raw=attr(el,kAXSelectedTextAttribute);
     if(!raw){
         CFTypeRef value=nullptr;
-        if(AXUIElementCopyParameterizedAttributeValue(el,kAXStringForRangeParameterizedAttribute,(__bridge CFTypeRef)axRange(scope),&value)!=kAXErrorSuccess)return false;
-        raw=CFBridgingRelease(value);
+        if(AXUIElementCopyParameterizedAttributeValue(el,kAXStringForRangeParameterizedAttribute,(__bridge CFTypeRef)axRange(scope),&value)==kAXErrorSuccess)
+            raw=CFBridgingRelease(value);
+        else {
+            id text=attr(el,kAXValueAttribute);
+            if(![text isKindOfClass:NSString.class]||scope.location+scope.length>(CFIndex)[text length]){diagnostic(@"no-text-range");return false;}
+            raw=[text substringWithRange:NSMakeRange(scope.location,scope.length)];
+        }
     }
     if(![raw isKindOfClass:NSString.class]||[raw length]!=(NSUInteger)scope.length)return false;
     auto input=units(raw);
-    auto edit=recent.plan(pid,input,selected);
-    if(!edit.length||(!selected&&!edit.undo&&edit.length>128))return false;
+    auto edit=manualPlan(recent,pid,input,selected,activeRussian());
+    if(!edit.length||(!selected&&!edit.undo&&edit.length>128)){diagnostic(@"no-edit");return false;}
     auto old=input.substr(input.size()-edit.length);
     if(old==edit.output)return false;
     CFRange range=CFRangeMake(scope.location+scope.length-edit.length,edit.length),check;
-    if(front()!=pid||IsSecureEventInputEnabled()||![obj isEqual:attr(a,kAXFocusedUIElementAttribute)]||
+    diagnostic(@"checking-focus");
+    if(front()!=pid||IsSecureEventInputEnabled()||![obj isEqual:focusedElement(a,pid)]||
        !selection(el,check)||check.location!=initial.location||check.length!=initial.length)return false;
-    if(!selected&&AXUIElementSetAttributeValue(el,kAXSelectedTextRangeAttribute,(__bridge CFTypeRef)axRange(range))!=kAXErrorSuccess)return false;
-    if(!selection(el,check)||check.location!=range.location||check.length!=range.length||front()!=pid)return false;
-    NSString *out=stringOf(edit.output);
-    AXError err=AXUIElementSetAttributeValue(el,kAXSelectedTextAttribute,(__bridge CFTypeRef)out);
-    if(err==kAXErrorAttributeUnsupported||err==kAXErrorNotImplemented||err==kAXErrorIllegalArgument){
-        if(front()!=pid||IsSecureEventInputEnabled()||!selection(el,check)||check.location!=range.location||check.length!=range.length)return false;
-        for(NSUInteger at=0;at<out.length;){
-            UniChar u[20];NSUInteger count=MIN(20,out.length-at);
-            if(CFStringIsSurrogateHighCharacter([out characterAtIndex:at+count-1])&&count>1)--count;
-            [out getCharacters:u range:NSMakeRange(at,count)];
-            if(front()!=pid||IsSecureEventInputEnabled())return false;
-            for(bool down:{true,false}){
-                CGEventRef event=CGEventCreateKeyboardEvent(nullptr,0,down);
-                CGEventSetFlags(event,0);CGEventKeyboardSetUnicodeString(event,count,u);
-                CGEventSetIntegerValueField(event,kCGEventSourceUserData,675432);
-                CGEventPost(kCGHIDEventTap,event);CFRelease(event);
-            }
-            at+=count;
-        }
-    }else if(err!=kAXErrorSuccess)return false;
-    lastEnd=range.location+out.length;
-    recent.remember(pid,old,edit.output);
-    switchLayout(flip::targetRussian(edit.output),edit.undo);
+    diagnostic(@"selecting-range");
+    const auto generation=++editGeneration;
+    if(!selected)
+        AXUIElementSetAttributeValue(el,kAXSelectedTextRangeAttribute,(__bridge CFTypeRef)axRange(range));
+    finishEdit(app,obj,pid,range,edit,old,generation,5);
     return true;
 }
+
 @interface KeyFlip:NSObject<NSApplicationDelegate>
 @property(strong) NSStatusItem *item;
 @property(strong) NSArray<NSImage*> *icons;
 @property(strong) id monitor;
 
 @property BOOL paused;
-
+@property(strong) NSPanel *panel;
+@property(strong) NSMutableArray<NSButton *> *checks;
+@property(strong) NSMutableArray<NSButton *> *actions;
+@property(strong) NSTextField *hint;
 @end
+
 @implementation KeyFlip
 -(void)drawIcon {
-    BOOL allowed=AXIsProcessTrusted();
-    self.item.button.image=self.icons[self.paused||!allowed?1:0];
-    self.item.button.toolTip=!allowed?@"keyflip · разрешить универсальный доступ":self.paused?@"keyflip · выключено":@"keyflip · включено";
+    BOOL enabled=self.monitor && !self.paused;
+    self.item.button.image=self.icons[enabled?0:1];
+    self.item.button.toolTip=!self.monitor?@"keyflip · проверить доступ":enabled?@"keyflip · включено":@"keyflip · выключено";
     [self.item.button setAccessibilityLabel:self.item.button.toolTip];
 }
+
+-(void)requestPermission:(NSButton *)sender {
+    BOOL input=sender.tag==1;
+    self.checks[sender.tag].state=NSControlStateValueOff;
+    if(input ? CGPreflightListenEventAccess() : AXIsProcessTrusted())return;
+    if(input) CGRequestListenEventAccess();
+    else AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString*)kAXTrustedCheckOptionPrompt:@YES});
+    NSString *pane=input?@"Privacy_ListenEvent":@"Privacy_Accessibility";
+    NSString *url=[@"x-apple.systempreferences:com.apple.preference.security?" stringByAppendingString:pane];
+    [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:url]];
+}
+
+-(void)makePanel {
+    self.panel=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,380,224)
+        styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable
+        backing:NSBackingStoreBuffered defer:NO];
+    self.panel.title=@"keyflip";
+    self.panel.releasedWhenClosed=NO;
+    self.panel.hidesOnDeactivate=NO;
+    NSView *body=self.panel.contentView;
+    NSTextField *title=[NSTextField labelWithString:@"доступ для двойного shift"];
+    title.font=[NSFont systemFontOfSize:17 weight:NSFontWeightSemibold];
+    title.frame=NSMakeRect(20,181,340,24);
+    [body addSubview:title];
+    self.checks=[NSMutableArray array];
+    self.actions=[NSMutableArray array];
+    NSArray *names=@[@"универсальный доступ",@"мониторинг ввода"];
+    NSArray *details=@[@"чтобы заменить текст в поле ввода",@"чтобы распознать два нажатия shift"];
+    for(NSInteger i=0;i<2;++i){
+        CGFloat y=144-56*i;
+        NSButton *check=[NSButton checkboxWithTitle:names[i] target:self action:@selector(requestPermission:)];
+        check.frame=NSMakeRect(20,y,240,22);
+        check.tag=i;
+        [body addSubview:check];
+        [self.checks addObject:check];
+        NSTextField *detail=[NSTextField labelWithString:details[i]];
+        detail.font=[NSFont systemFontOfSize:12];
+        detail.textColor=NSColor.secondaryLabelColor;
+        detail.frame=NSMakeRect(40,y-19,289,18);
+        [body addSubview:detail];
+        NSButton *button=[NSButton buttonWithTitle:@"открыть" target:self action:@selector(requestPermission:)];
+        button.tag=i;
+        button.frame=NSMakeRect(268,y-6,96,32);
+        [button setAccessibilityLabel:[@"открыть " stringByAppendingString:names[i]]];
+        [body addSubview:button];
+        [self.actions addObject:button];
+    }
+    self.hint=[NSTextField wrappingLabelWithString:@""];
+    self.hint.frame=NSMakeRect(20,10,340,42);
+    self.hint.font=[NSFont systemFontOfSize:12];
+    self.hint.textColor=NSColor.secondaryLabelColor;
+    [body addSubview:self.hint];
+    [self.panel center];
+}
+
+-(void)refresh {
+    bool granted[]={AXIsProcessTrusted()!=0, CGPreflightListenEventAccess()!=0};
+    BOOL ready=granted[0] && granted[1];
+    if(ready && !self.monitor) [self attach];
+    if(!ready && self.monitor){
+        [NSEvent removeMonitor:self.monitor];
+        self.monitor=nil;
+        taps.cancel();
+        recent={};
+    }
+    NSString *status=ready?(self.monitor?@"ready":@"monitor-failed"):(granted[0]?@"needs-input":granted[1]?@"needs-accessibility":@"needs-both");
+    static NSString *previous=nil;
+    if(![status isEqual:previous]){
+        diagnostic(status);
+        previous=status;
+    }
+    [self drawIcon];
+    if(!self.panel)return;
+    for(NSInteger i=0;i<2;++i){
+        self.checks[i].state=granted[i]?NSControlStateValueOn:NSControlStateValueOff;
+        self.checks[i].enabled=!granted[i];
+        self.actions[i].hidden=granted[i];
+    }
+    self.hint.stringValue=!ready?@"нажмите «открыть» и разрешите keyflip в настройках macos. галочки обновятся сами.":
+        !self.monitor?@"доступ выдан. перезапустите keyflip.":
+        self.paused?@"доступ выдан. нажмите «k» в строке меню для включения.":@"всё готово. попробуйте набрать ghbdtn и дважды нажать shift.";
+}
+
+-(void)showPermissions:(id)sender {
+    if(!self.panel)[self makePanel];
+    [self refresh];
+    [NSApp activateIgnoringOtherApps:YES];
+    [self.panel makeKeyAndOrderFront:nil];
+}
+
+-(BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
+    [self showPermissions:nil];
+    return YES;
+}
+
 -(void)attach {
-    if(self.monitor||!AXIsProcessTrusted())return;
     self.monitor=[NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskFlagsChanged|NSEventMaskKeyDown|NSEventMaskLeftMouseDown|NSEventMaskRightMouseDown handler:^(NSEvent *e){
         if(self.paused)return;
         if(e.CGEvent&&CGEventGetIntegerValueField(e.CGEvent,kCGEventSourceUserData)==675432)return;
-        if(e.type!=NSEventTypeFlagsChanged){taps.cancel();recent={};return;}
+        if(e.type!=NSEventTypeFlagsChanged){++editGeneration;taps.cancel();recent={};return;}
         if((e.keyCode!=56&&e.keyCode!=60)||(e.modifierFlags&(NSEventModifierFlagOption|NSEventModifierFlagCommand|NSEventModifierFlagControl))){
             taps.cancel();return;
         }
-        if(taps.shift((e.modifierFlags&NSEventModifierFlagShift)!=0,uint64_t(e.timestamp*1000)))change();
+        if(taps.shift((e.modifierFlags&NSEventModifierFlagShift)!=0,uint64_t(e.timestamp*1000))){diagnostic(@"double-shift");change();}
+
     }];
+    diagnostic(self.monitor?@"monitor-started":@"monitor-failed");
 }
 -(void)clicked:(id)sender {
     if(NSApp.currentEvent.type==NSEventTypeRightMouseUp||(NSApp.currentEvent.modifierFlags&NSEventModifierFlagControl)){
         NSMenu *menu=[NSMenu new];
+        NSMenuItem *permissions=[menu addItemWithTitle:@"проверить доступ" action:@selector(showPermissions:) keyEquivalent:@""];
+        permissions.target=self;
         [menu addItemWithTitle:@"завершить keyflip" action:@selector(terminate:) keyEquivalent:@""];
         [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,-3) inView:self.item.button];return;
     }
-    if(!AXIsProcessTrusted()){
-        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];return;
+    [self refresh];
+    if(!self.monitor){
+        [self showPermissions:nil];
+        return;
     }
-    [self attach];taps.cancel();recent={};self.paused=!self.paused;
+    taps.cancel();
+    recent={};
+    ++editGeneration;
+    self.paused=!self.paused;
     [self drawIcon];
 }
 -(void)applicationDidFinishLaunching:(NSNotification*)note {
@@ -169,18 +405,26 @@ static bool change(){
     if(![NSFileManager.defaultManager fileExistsAtPath:[@"~/Library/LaunchAgents/local.keyflip.login.plist" stringByExpandingTildeInPath]] &&
        [NSBundle.mainBundle.bundlePath containsString:@"/Applications/"] && SMAppService.mainAppService.status==SMAppServiceStatusNotRegistered)
         [SMAppService.mainAppService registerAndReturnError:nil];
-    if(AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString*)kAXTrustedCheckOptionPrompt:@YES}))[self attach];
-    else{
-        [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *t){
-            if(AXIsProcessTrusted()){[self attach];[self drawIcon];[t invalidate];}
-        }];
-    }
+    [self refresh];
+    [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer){
+        [self refresh];
+    }];
 }
 @end
 int main(int argc,char**argv){
  @autoreleasepool {
     if(argc>1&&!strcmp(argv[1],"--self-test")){
         flip::Recent r;
+        auto forced=manualPlan(r,1,units(@"keep xyz123"),false,false);
+        if(![stringOf(forced.output) isEqual:@"чня123"]||forced.length!=6)return 3;
+        auto mixed=manualPlan(r,1,units(@"keep qя🙂"),false,false);
+        if(![stringOf(mixed.output) isEqual:@"йz🙂"])return 4;
+        auto punctuation=manualPlan(r,1,units(@"keep [;]"),false,false);
+        if(![stringOf(punctuation.output) isEqual:@"хжъ"])return 5;
+        auto numbers=manualPlan(r,1,units(@"keep 123🙂"),false,false);
+        if(numbers.length)return 6;
+        auto selected=manualPlan(r,1,units(@"привет foo123"),true,false);
+        if(![stringOf(selected.output) isEqual:@"ghbdtn ащщ123"])return 7;
         auto e=r.plan(1,units(@"напиши zqwf сдщгв"));
         if(![stringOf(e.output) isEqual:@"яйца cloud"])return 1;
         r.remember(1,units(@"zqwf сдщгв"),e.output);
