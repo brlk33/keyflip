@@ -18,8 +18,15 @@ static DWORD WINAPI runEdit(LPVOID request){
 }
 static WNDPROC originalEditProc;
 static HWND focusOnSelect;
+static bool mutateOnSelect,ignoreReplace;
 static LRESULT CALLBACK moveFocusOnSelect(HWND field,UINT msg,WPARAM wp,LPARAM lp){
+ if(msg==EM_REPLACESEL&&ignoreReplace)return 0;
  const auto result=CallWindowProcW(originalEditProc,field,msg,wp,lp);
+ if(msg==EM_SETSEL&&mutateOnSelect){
+  mutateOnSelect=false;
+  SetWindowTextW(field,L"abcdef");
+  SendMessageW(field,EM_SETSEL,0,6);
+ }
  if(msg==EM_SETSEL&&focusOnSelect){
   HWND next=focusOnSelect;
   focusOnSelect=nullptr;
@@ -107,5 +114,27 @@ int main(){
  wchar_t otherText[20]{};
  GetWindowTextW(other,otherText,20);
  if(std::wstring_view(otherText)!=L"untouched")return 16;
+ SetFocus(e);
+ SetWindowTextW(e,L"ghbdtn");SendMessageW(e,EM_SETSEL,6,6);
+ mutateOnSelect=true;
+ if(!check(L"abcdef",++generation,false)||mutateOnSelect)return 17;
+ SetWindowTextW(e,L"ghbdtn");SendMessageW(e,EM_SETSEL,6,6);
+ ignoreReplace=true;
+ if(!check(L"ghbdtn",++generation,false))return 18;
+ ignoreReplace=false;
+ SendMessageW(e,EM_SETPASSWORDCHAR,L'*',0);
+ if(!check(L"ghbdtn",++generation,false))return 19;
+ SendMessageW(e,EM_SETPASSWORDCHAR,0,0);
+ puts("classic: stale text, rejected write and password checks passed");
+ // RichEdit uses UI Automation instead of the classic EDIT path.
+ if(!LoadLibraryW(L"Msftedit.dll"))return 20;
+ e=CreateWindowExW(0,L"RICHEDIT50W",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,10,10,450,50,w,nullptr,nullptr,nullptr);
+ if(!e)return 21;
+ SetFocus(e);SetWindowTextW(e,L"ghbdtn");SendMessageW(e,EM_SETSEL,6,6);pump(250);
+ if(!check(L"привет",++generation))return 22;
+ if(!check(L"ghbdtn",generation.load()))return 23;
+ SendMessageW(e,EM_SETSEL,0,6);
+ if(!check(L"привет",++generation))return 24;
+ puts("UIA: RichEdit conversion, undo and selection passed");
  DestroyWindow(w);return 0;
 }
