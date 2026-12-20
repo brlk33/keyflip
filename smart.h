@@ -46,7 +46,110 @@ inline Guess guess(const std::wstring &s){
     if(from.score>to.score+12)return Guess::keep;
     return Guess::unsure;
 }
-struct Edit {size_t length=0;std::wstring output;bool undo=false;};
+struct Edit {
+    size_t length=0;
+    std::wstring output;
+    bool undo=false;
+    // -1: infer from output; 0/1: Latin/Cyrillic, excluding unchanged suffix.
+    int target=-1;
+    bool russian() const { return target<0?targetRussian(output):target==1; }
+};
+// The explicit gesture scans a bounded area, without retaining typed text.
+inline constexpr size_t smartSpan=128;
+struct Token {
+    size_t begin,length;
+    int language; // 0: Latin, 1: Cyrillic
+    Guess decision;
+    bool anchor;
+};
+inline bool protectedToken(std::wstring_view s){
+    if(s.empty()||s.front()==L'@'||s.front()==L'#'||s.find_first_of(L"/\\@_=0123456789")!=s.npos)
+        return true;
+    const auto dot=s.find(L'.');
+    if(dot!=s.npos&&dot>0&&std::all_of(s.begin(),s.begin()+dot,en)){
+        const auto ext=s.substr(dot+1);
+        for(auto domain:{L"com",L"org",L"net",L"edu",L"gov",L"ru",L"io",L"art",L"рф"})
+            if(ext==domain||(ext.size()>0&&ext.back()==L'.'&&ext.substr(0,ext.size()-1)==domain))return true;
+    }
+    return false;
+}
+inline Token analyzeToken(const std::wstring &s,size_t pos,size_t end){
+    auto token=s.substr(pos,end-pos);
+    Token hit{pos,token.size(),-1,Guess::keep,false};
+    // Keep an ordinary sentence terminator if it follows a recognizable
+    // word, but do not strip a punctuation key inside a mistyped word.
+    while(!token.empty()&&std::wstring_view(L"!?…").find(token.back())!=std::wstring_view::npos)
+        token.pop_back();
+    if(token.empty()||protectedToken(token)||
+       !std::all_of(token.begin(),token.end(),word))return hit;
+    const bool latin=std::any_of(token.begin(),token.end(),en);
+    const bool russian=std::any_of(token.begin(),token.end(),ru);
+    if(latin==russian)return hit;
+    hit.language=russian?1:0;
+    auto evidence=token;
+    bool recognized=false;
+    for(;;){
+        recognized=quality(evidence).known||quality(convert(evidence)).known;
+        if(recognized||evidence.empty()||
+           std::wstring_view(L",.:;").find(evidence.back())==std::wstring_view::npos)break;
+        evidence.pop_back();
+    }
+    const auto suffix=token.substr(evidence.size());
+    if(recognized&&(russian||suffix.find_first_of(L":;")==std::wstring_view::npos))token=evidence;
+    const auto &sample=recognized?evidence:token;
+    hit.length=token.size();
+    hit.decision=guess(sample);
+    const auto letters=std::count_if(sample.begin(),sample.end(),[&](wchar_t c){return russian?ru(c):en(c);});
+    hit.anchor=hit.decision==Guess::change&&(letters>=4||(letters>=3&&quality(convert(sample)).known));
+    return hit;
+}
+inline Edit scanRange(const std::wstring &s){
+    size_t end=s.size(), floor=end>smartSpan?end-smartSpan:0;
+    std::vector<Token> tokens;
+    while(end>floor&&tokens.size()<16){
+        while(end>floor&&space(s[end-1]))--end;
+        size_t pos=end;
+        while(pos>floor&&!space(s[pos-1])&&s[pos-1]!=L'\n'&&s[pos-1]!=L'\r')--pos;
+        if(pos==end)break;
+        if(pos==floor&&pos&&!space(s[pos-1])&&s[pos-1]!=L'\n'&&s[pos-1]!=L'\r')break;
+        if(end-pos>64)break;
+        tokens.push_back(analyzeToken(s,pos,end));
+        end=pos;
+    }
+    std::wstring out=s;
+    size_t left=s.size();
+    int target=-1;
+    for(size_t i=0;i<tokens.size();){
+        const auto &last=tokens[i];
+        if(last.decision!=Guess::change){++i;continue;}
+        size_t stop=i+1;
+        bool anchor=last.anchor;
+        while(stop<tokens.size()&&tokens[stop].decision==Guess::change&&tokens[stop].language==last.language){
+            anchor|=tokens[stop].anchor;
+            ++stop;
+        }
+        // A short standalone match is safe at the caret (explicit gesture),
+        // but an embedded one needs a longer neighbor in the same layout.
+        if(anchor||i==0){
+            if(target<0)target=1-last.language;
+            for(size_t j=i;j<stop;++j){
+                const auto &t=tokens[j];
+                auto replacement=convert(s.substr(t.begin,t.length));
+                out.replace(t.begin,t.length,replacement);
+                left=t.begin;
+            }
+        }
+        i=stop;
+    }
+    if(left<s.size())return {s.size()-left,out.substr(left),false,target};
+    // Preserve the explicit single-token fallback for unknown words.
+    if(!tokens.empty()){
+        const auto &t=tokens.front();
+        if(t.decision==Guess::unsure)
+            return {s.size()-t.begin,convert(s.substr(t.begin,t.length))+s.substr(t.begin+t.length),false,1-t.language};
+    }
+    return {};
+}
 struct Recent {
     size_t length=0;
     uint32_t hash=0;
@@ -69,26 +172,7 @@ struct Recent {
             }
         }
         if(selected)return {s.size(),convert(s)};
-        size_t end=s.size(),begin=end;
-        while(end&&space(s[end-1]))--end;
-        while(end&&std::wstring_view(L"!?…").find(s[end-1])!=std::wstring_view::npos)--end;
-        const auto stop=end;
-        for(int i=0;i<16&&end;i++){
-            size_t pos=end;
-            while(pos&&word(s[pos-1]))--pos;
-            if(pos==end||end-pos>64)break;
-            if(pos&&std::wstring_view(L"@/#_=0123456789").find(s[pos-1])!=std::wstring_view::npos)break;
-            auto token=s.substr(pos,end-pos);
-            auto g=guess(token);
-            if(g==Guess::keep|| (g==Guess::unsure&&i))break;
-            begin=pos;
-            if(g==Guess::unsure||!pos||!space(s[pos-1]))break;
-            end=pos;
-            while(end&&space(s[end-1]))--end;
-        }
-        if(begin>=stop)return {};
-        auto output=convert(s.substr(begin,stop-begin))+s.substr(stop);
-        return {s.size()-begin,output};
+        return scanRange(s);
     }
 };
 }

@@ -87,7 +87,7 @@ Section
   CreateShortcut "$SMSTARTUP\keyflip.lnk" "$INSTDIR\keyflip.exe" "--background"
   WriteRegStr HKCU "${KEY}" "DisplayName" "keyflip"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\keyflip.exe"
-  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.0.3"
+  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.0.13"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
 Section "Uninstall"

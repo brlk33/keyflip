@@ -31,5 +31,11 @@ int main(){
  if(!check(L"test zqwf сдщгв"))return 4;
  SetWindowTextW(e,L"xx ghbdtn vbh zz");SendMessageW(e,EM_SETSEL,3,13);pump(80);
  if(!check(L"xx привет мир zz"))return 5;
+ const std::wstring mixed=L"и потом j,yjdb yf нашем сайте и dtplt!";
+ SetWindowTextW(e,mixed.c_str());SendMessageW(e,EM_SETSEL,mixed.size(),mixed.size());pump(80);
+ if(!check(L"и потом обнови на нашем сайте и везде!"))return 6;
+ DWORD start=0,end=0;SendMessageW(e,EM_GETSEL,(WPARAM)&start,(LPARAM)&end);
+ if(start!=end||end!=mixed.size())return 7;
+ if(!check(mixed.c_str()))return 8;
  DestroyWindow(w);return 0;
 }

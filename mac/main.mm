@@ -10,6 +10,8 @@ static CFIndex lastEnd=-1;
 static uint64_t editGeneration=0;
 static NSString *priorID;
 static NSString *lastRU;
+static id typingEditor;
+static pid_t typingEditorPID;
 
 static id attr(AXUIElementRef element, CFStringRef name){
     CFTypeRef value=nullptr;
@@ -125,6 +127,24 @@ static bool safeEdit(id app,id obj,pid_t pid,uint64_t generation){
     return generation==editGeneration&&front()==pid&&!IsSecureEventInputEnabled()&&
         [obj isEqual:focusedElement((__bridge AXUIElementRef)app,pid)];
 }
+// Some editors collapse a replaced selection to its start. Correct that
+// only while the same edit is current, never after other input or focus.
+static void finishCaret(id app,id obj,pid_t pid,CFRange range,CFIndex end,
+                        uint64_t generation,NSString *expected,bool retry){
+    if(!safeEdit(app,obj,pid,generation))return;
+    auto el=(__bridge AXUIElementRef)obj;
+    CFRange pos;
+    if(!selection(el,pos))return;
+    const bool insertedSelection=pos.length&&(pos.length==range.length||pos.length==end-range.location);
+    if(pos.location!=range.location||(pos.length&&!insertedSelection))return;
+    if(![readRange(el,CFRangeMake(range.location,end-range.location)) isEqual:expected])return;
+    if(!safeEdit(app,obj,pid,generation))return;
+    AXUIElementSetAttributeValue(el,kAXSelectedTextRangeAttribute,
+        (__bridge CFTypeRef)axRange(CFRangeMake(end,0)));
+    if(retry)dispatch_after(dispatch_time(DISPATCH_TIME_NOW,25*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        finishCaret(app,obj,pid,range,end,generation,expected,false);
+    });
+}
 static void verifyEdit(id app,id obj,pid_t pid,CFRange range,flip::Edit edit,std::wstring old,
                        uint64_t generation,bool typed,unsigned retries){
     if(!safeEdit(app,obj,pid,generation))return;
@@ -132,8 +152,10 @@ static void verifyEdit(id app,id obj,pid_t pid,CFRange range,flip::Edit edit,std
     NSString *expected=stringOf(edit.output);
     if([readRange(el,CFRangeMake(range.location,expected.length)) isEqual:expected]){
         lastEnd=range.location+expected.length;
+        finishCaret(app,obj,pid,range,lastEnd,generation,expected,true);
         recent.remember(pid,old,edit.output);
-        switchLayout(flip::targetRussian(edit.output),edit.undo);
+        switchLayout(edit.russian(),edit.undo);
+        if(typed){typingEditor=obj; typingEditorPID=pid;}
         diagnostic(@"converted-verified");
         return;
     }
@@ -150,7 +172,7 @@ static void verifyEdit(id app,id obj,pid_t pid,CFRange range,flip::Edit edit,std
        !CGPreflightPostEventAccess()){
         diagnostic(@"replacement-not-confirmed");return;
     }
-    diagnostic(@"typing-replacement");
+
     for(NSUInteger at=0;at<expected.length;){
         UniChar chars[20];
         NSUInteger count=MIN(20,expected.length-at);
@@ -189,11 +211,90 @@ static void finishEdit(id app,id obj,pid_t pid,CFRange range,flip::Edit edit,
         return;
     }
     NSString *out=stringOf(edit.output);
-    diagnostic(@"replacing-text");
-    AXUIElementSetAttributeValue(el,kAXSelectedTextAttribute,(__bridge CFTypeRef)out);
-    verifyEdit(app,obj,pid,range,edit,old,generation,false,3);
+
+    // If this editor already accepted the verified Unicode path, don't wait
+    // on an accessibility replacement that it previously ignored.
+    Boolean writable=false;
+    const auto capability=AXUIElementIsAttributeSettable(el,kAXSelectedTextAttribute,&writable);
+    if((typingEditorPID==pid&&[typingEditor isEqual:obj])||
+       capability==kAXErrorAttributeUnsupported||(capability==kAXErrorSuccess&&!writable)){
+        verifyEdit(app,obj,pid,range,edit,old,generation,false,0);
+        return;
+    }
+    const auto result=AXUIElementSetAttributeValue(el,kAXSelectedTextAttribute,(__bridge CFTypeRef)out);
+    const bool rejected=result==kAXErrorAttributeUnsupported||result==kAXErrorNotImplemented;
+    verifyEdit(app,obj,pid,range,edit,old,generation,false,rejected?0:3);
+}
+// Whole-value writes are only safe in a plain, short input, with no
+// attachment or multiline content. Never do this in a rich edit document.
+static bool replacePlainValue(id app,id obj,pid_t pid,CFRange initial,CFRange range,
+                              const flip::Edit &edit,const std::wstring &old,uint64_t generation){
+    if(initial.length||initial.location!=range.location+range.length)return false;
+    AXUIElementRef el=(__bridge AXUIElementRef)obj;
+    id role=attr(el,kAXRoleAttribute);
+    if(![role isEqual:@"AXTextField"]&&![role isEqual:@"AXTextArea"])return false;
+    Boolean writable=false;
+    if(AXUIElementIsAttributeSettable(el,kAXValueAttribute,&writable)!=kAXErrorSuccess||!writable)return false;
+    id value=attr(el,kAXValueAttribute);
+    if(![value isKindOfClass:NSString.class])return false;
+    NSString *before=value;
+    if(before.length>256||before.length!=(NSUInteger)initial.location||
+       [before rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location!=NSNotFound||
+       [before rangeOfString:@"\uFFFC"].location!=NSNotFound||
+       ![[before substringFromIndex:range.location] isEqualToString:stringOf(old)])return false;
+    if([role isEqual:@"AXTextArea"]){
+        // A multiline control may be a rich composer. Require an accessibility
+        // text snapshot covering its entire value with no differing formatting.
+        CFTypeRef attrValue=nullptr;
+        if(AXUIElementCopyParameterizedAttributeValue(el,kAXAttributedStringForRangeParameterizedAttribute,
+             (__bridge CFTypeRef)axRange(CFRangeMake(0,before.length)),&attrValue)!=kAXErrorSuccess)return false;
+        id rich=CFBridgingRelease(attrValue);
+        if(![rich isKindOfClass:NSAttributedString.class]||![[rich string] isEqual:before])return false;
+        NSRange run;
+        NSDictionary *style=[rich attributesAtIndex:0 effectiveRange:&run];
+        if(run.length!=before.length||style[NSAttachmentAttributeName]||style[NSLinkAttributeName]||
+           style[(__bridge NSString *)kAXLinkTextAttribute]||style[(__bridge NSString *)kAXAttachmentTextAttribute])return false;
+    }
+    CFRange check;
+    if(!safeEdit(app,obj,pid,generation)||!selection(el,check)||check.location!=initial.location||check.length||
+       ![attr(el,kAXValueAttribute) isEqual:before])return false;
+    NSString *out=[[before substringToIndex:range.location] stringByAppendingString:stringOf(edit.output)];
+    id caret=axRange(CFRangeMake(out.length,0));
+    auto status=AXUIElementSetAttributeValue(el,kAXValueAttribute,(__bridge CFTypeRef)out);
+    if(status==kAXErrorAttributeUnsupported||status==kAXErrorNotImplemented||status==kAXErrorIllegalArgument)return false;
+    // Keep the text write and caret restore adjacent. Reading back the field
+    // first adds a round trip during which the editor can paint the start.
+    if(status==kAXErrorSuccess&&generation==editGeneration&&front()==pid&&!IsSecureEventInputEnabled())
+        AXUIElementSetAttributeValue(el,kAXSelectedTextRangeAttribute,(__bridge CFTypeRef)caret);
+    if(!safeEdit(app,obj,pid,generation))return true;
+    if([attr(el,kAXValueAttribute) isEqual:out]){
+        CFRange after;
+        if(!selection(el,after)||after.location!=(CFIndex)out.length||after.length)
+            AXUIElementSetAttributeValue(el,kAXSelectedTextRangeAttribute,(__bridge CFTypeRef)caret);
+        verifyEdit(app,obj,pid,range,edit,old,generation,true,0);
+        diagnostic(@"converted-without-selection");
+        return true;
+    }
+    // A client may acknowledge a write before applying it. Don't send another
+    // edit while it could still be pending; verify on a later main-queue turn.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,25*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        if(!safeEdit(app,obj,pid,generation))return;
+        CFRange delayedCheck;
+        if([attr(el,kAXValueAttribute) isEqual:out]){
+            AXUIElementSetAttributeValue(el,kAXSelectedTextRangeAttribute,
+                (__bridge CFTypeRef)axRange(CFRangeMake(out.length,0)));
+            verifyEdit(app,obj,pid,range,edit,old,generation,true,0);
+            diagnostic(@"converted-without-selection");
+        }else if([attr(el,kAXValueAttribute) isEqual:before]&&selection(el,delayedCheck)&&
+                  delayedCheck.location==initial.location&&!delayedCheck.length){
+            AXUIElementSetAttributeValue(el,kAXSelectedTextRangeAttribute,(__bridge CFTypeRef)axRange(range));
+            finishEdit(app,obj,pid,range,edit,old,generation,5);
+        }
+    });
+    return true;
 }
 static bool change(){
+    if(!AXIsProcessTrusted()){diagnostic(@"needs-accessibility");return false;}
     if(IsSecureEventInputEnabled()){diagnostic(@"secure-input");return false;}
     pid_t pid=front();
     if(pid<=0||pid==getpid())return false;
@@ -234,11 +335,12 @@ static bool change(){
     auto old=input.substr(input.size()-edit.length);
     if(old==edit.output)return false;
     CFRange range=CFRangeMake(scope.location+scope.length-edit.length,edit.length),check;
-    diagnostic(@"checking-focus");
+
     if(front()!=pid||IsSecureEventInputEnabled()||![obj isEqual:focusedElement(a,pid)]||
        !selection(el,check)||check.location!=initial.location||check.length!=initial.length)return false;
-    diagnostic(@"selecting-range");
     const auto generation=++editGeneration;
+    if(!selected&&replacePlainValue(app,obj,pid,initial,range,edit,old,generation))return true;
+
     if(!selected)
         AXUIElementSetAttributeValue(el,kAXSelectedTextRangeAttribute,(__bridge CFTypeRef)axRange(range));
     finishEdit(app,obj,pid,range,edit,old,generation,5);
@@ -255,6 +357,7 @@ static bool change(){
 @property(strong) NSMutableArray<NSButton *> *checks;
 @property(strong) NSMutableArray<NSButton *> *actions;
 @property(strong) NSTextField *hint;
+@property(strong) NSTimer *permissionPanelTimer;
 @end
 
 @implementation KeyFlip
@@ -334,8 +437,8 @@ static bool change(){
     if(![status isEqual:previous]){
         diagnostic(status);
         previous=status;
+        [self drawIcon];
     }
-    [self drawIcon];
     if(!self.panel)return;
     for(NSInteger i=0;i<2;++i){
         self.checks[i].state=granted[i]?NSControlStateValueOn:NSControlStateValueOff;
@@ -352,6 +455,19 @@ static bool change(){
     [self refresh];
     [NSApp activateIgnoringOtherApps:YES];
     [self.panel makeKeyAndOrderFront:nil];
+    if(!self.permissionPanelTimer){
+        __weak KeyFlip *weakSelf=self;
+        self.permissionPanelTimer=[NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer){
+            KeyFlip *owner=weakSelf;
+            if(!owner||!owner.panel.isVisible){
+                [timer invalidate];
+                owner.permissionPanelTimer=nil;
+                return;
+            }
+            [owner refresh];
+        }];
+        self.permissionPanelTimer.tolerance=0.15;
+    }
 }
 
 -(BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)visible {
@@ -362,12 +478,20 @@ static bool change(){
 -(void)attach {
     self.monitor=[NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskFlagsChanged|NSEventMaskKeyDown|NSEventMaskLeftMouseDown|NSEventMaskRightMouseDown handler:^(NSEvent *e){
         if(self.paused)return;
-        if(e.CGEvent&&CGEventGetIntegerValueField(e.CGEvent,kCGEventSourceUserData)==675432)return;
-        if(e.type!=NSEventTypeFlagsChanged){++editGeneration;taps.cancel();recent={};return;}
+        const auto type=e.type;
+        if(type!=NSEventTypeFlagsChanged){
+            if(type==NSEventTypeKeyDown){
+                CGEventRef event=e.CGEvent;
+                if(event&&CGEventGetIntegerValueField(event,kCGEventSourceUserData)==675432)return;
+            }
+            ++editGeneration;taps.cancel();
+            if(recent.length)recent={};
+            return;
+        }
         if((e.keyCode!=56&&e.keyCode!=60)||(e.modifierFlags&(NSEventModifierFlagOption|NSEventModifierFlagCommand|NSEventModifierFlagControl))){
             taps.cancel();return;
         }
-        if(taps.shift((e.modifierFlags&NSEventModifierFlagShift)!=0,uint64_t(e.timestamp*1000))){diagnostic(@"double-shift");change();}
+        if(taps.shift((e.modifierFlags&NSEventModifierFlagShift)!=0,uint64_t(e.timestamp*1000))){change();}
 
     }];
     diagnostic(self.monitor?@"monitor-started":@"monitor-failed");
@@ -406,9 +530,6 @@ static bool change(){
        [NSBundle.mainBundle.bundlePath containsString:@"/Applications/"] && SMAppService.mainAppService.status==SMAppServiceStatusNotRegistered)
         [SMAppService.mainAppService registerAndReturnError:nil];
     [self refresh];
-    [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer){
-        [self refresh];
-    }];
 }
 @end
 int main(int argc,char**argv){

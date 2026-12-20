@@ -38,7 +38,7 @@ static bool rejected(int line){
 #endif
   return false;
 }
-static bool finishEdit(HWND target,HKL currentLayout,const std::wstring& s,const std::wstring& out,unsigned snapshot,bool undo){
+static bool finishEdit(HWND target,HKL currentLayout,const std::wstring& s,const std::wstring& out,unsigned snapshot,bool undo,bool russian){
  recent.remember((uintptr_t)target,s,out);
  previousGeneration=snapshot;
  auto restore=previousLayout;
@@ -49,7 +49,7 @@ static bool finishEdit(HWND target,HKL currentLayout,const std::wstring& s,const
  }
  HKL layouts[64];
  int count=GetKeyboardLayoutList(64,layouts);
- for(int i=0;i<count;i++)if(PRIMARYLANGID(LOWORD((ULONG_PTR)layouts[i]))==(flip::targetRussian(out)?LANG_RUSSIAN:LANG_ENGLISH)){
+ for(int i=0;i<count;i++)if(PRIMARYLANGID(LOWORD((ULONG_PTR)layouts[i]))==(russian?LANG_RUSSIAN:LANG_ENGLISH)){
    PostMessageW(target,WM_INPUTLANGCHANGEREQUEST,0,(LPARAM)layouts[i]);break;
  }
  return true;
@@ -89,7 +89,7 @@ static bool classic(HWND target, HWND field, HKL layout, unsigned snapshot){
  msg(EM_GETSEL,(WPARAM)&a,(LPARAM)&b);
  if(a!=end-edit.length||b!=end||!same(target)||generation!=snapshot)return false;
  if(msg(EM_REPLACESEL,TRUE,(LPARAM)edit.output.c_str())==-1)return false;
- bool ok=finishEdit(target,layout,s,edit.output,snapshot,edit.undo);
+ bool ok=finishEdit(target,layout,s,edit.output,snapshot,edit.undo,edit.russian());
  recent.owner=(uintptr_t)field;
  return ok;
 }
@@ -147,7 +147,7 @@ static bool change(HWND target){
  if(!diff&&FAILED(range->Select()))return rejected(__LINE__);
  if(!same(target)||FAILED(field->get_CurrentHasKeyboardFocus(&focused))||!focused)return rejected(__LINE__);
  if(SendInput(UINT(events.size()),events.data(),sizeof(INPUT))!=events.size())return rejected(__LINE__);
- return finishEdit(target,currentLayout,s,out,snapshot,edit.undo);
+ return finishEdit(target,currentLayout,s,out,snapshot,edit.undo,edit.russian());
 }
 static DWORD WINAPI worker(LPVOID arg){
  HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
