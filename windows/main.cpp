@@ -8,6 +8,7 @@
 #include <vector>
 #include <atomic>
 #include "../smart.h"
+#include "update.h"
 using Microsoft::WRL::ComPtr;
 static HWND window;
 static NOTIFYICONDATAW tray{};
@@ -186,6 +187,21 @@ static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
  switch(msg){
  case WM_THEMECHANGED:case WM_SETTINGCHANGE:notifyIcon(NIM_MODIFY);return 0;
 
+ case WM_TIMER:
+   if(wp==1){
+      KillTimer(w,1);SetTimer(w,2,86400000,nullptr);
+   }
+   if(wp==1||wp==2){
+      auto task=CreateThread(nullptr,0,kfupdate::check,w,0,nullptr);
+      if(task)CloseHandle(task);
+      return 0;
+   }
+   if(wp==3){KillTimer(w,3);PostMessageW(w,kfupdate::ready,kfupdate::pending.load(),0);return 0;}
+   break;
+ case kfupdate::ready:
+   if(!wp||wp!=kfupdate::pending.load())return 0;
+   if(!busy)DestroyWindow(w);else SetTimer(w,3,200,nullptr);
+   return 0;
  case WM_QUERYENDSESSION:return TRUE;
  case WM_DESTROY:Shell_NotifyIconW(NIM_DELETE,&tray);UnhookWindowsHookEx(keyboard);PostQuitMessage(0);return 0;
  case WM_APP+8:if(paused)pauseApp(w);return 0;
@@ -207,7 +223,14 @@ static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
  return DefWindowProcW(w,msg,wp,lp);
 }
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR args,int){
- if(lstrcmpW(args,L"--self-test")==0)return recent.plan(1,L"zqwf сдщгв").output==L"яйца cloud"&&flip::convert(L"лштщ")==L"kino"?0:1;
+ if(wcsncmp(args,L"--apply-update ",15)==0){
+   wchar_t *end=nullptr;
+   auto id=wcstoul(args+15,&end,10);
+   return id&&end&&!*end?kfupdate::apply(id):1;
+ }
+ if(wcsncmp(args,L"--verify-version=",17)==0)
+    return lstrcmpW(args+17,kfupdate::version)==0?0:1;
+ if(lstrcmpW(args,L"--self-test")==0)return recent.plan(1,L"zqwf сдщгв").output==L"яйца cloud"&&flip::convert(L"лштщ")==L"kino"&&kfupdate::selfTest()?0:1;
  const wchar_t* name=L"KeyFlipWindowV1";
  auto mutex=CreateMutexW(nullptr,FALSE,L"Local\\KeyFlip.App");
  if(!mutex||GetLastError()==ERROR_ALREADY_EXISTS){auto old=FindWindowW(name,nullptr);if(old)PostMessageW(old,WM_APP+8,0,0);return 0;}
@@ -220,6 +243,8 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR args,int){
  keyboard=SetWindowsHookExW(WH_KEYBOARD_LL,hook,inst,0);
  if(!keyboard){MessageBoxW(window,L"не удалось подключить клавиатуру.",L"keyflip",MB_ICONERROR);return 2;}
  notifyIcon(NIM_ADD);
+ kfupdate::removeOldHelpers();
+ SetTimer(window,1,60000,nullptr);
  MSG msg;while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}
  return 0;
 }

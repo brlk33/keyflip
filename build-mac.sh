@@ -5,6 +5,8 @@ app=out/keyflip.app
 mkdir -p "$app/Contents/"{MacOS,Resources}
 cp mac/Info.plist "$app/Contents/"
 cp assets/icon.icns assets/tray*.png DATA.md "$app/Contents/Resources/"
+cp update/check-mac.sh "$app/Contents/Resources/check-updates.sh"
+cp update/public.pem "$app/Contents/Resources/keyflip-updates.pem"
 clang++ -std=c++17 -fobjc-arc -Os -arch arm64 -arch x86_64 -mmacosx-version-min=13 -framework Cocoa -framework Carbon -framework ServiceManagement mac/main.mm -o "$app/Contents/MacOS/keyflip"
 strip -x "$app/Contents/MacOS/keyflip"
 codesign --force --sign - "$app"

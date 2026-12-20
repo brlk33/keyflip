@@ -4,6 +4,7 @@
 Name "keyflip"
 OutFile "..\out\KeyFlipSetup.exe"
 InstallDir "$LOCALAPPDATA\Programs\keyflip"
+InstallDirRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\keyflip" "InstallLocation"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 UninstallIcon "..\assets\icon.ico"
@@ -80,14 +81,24 @@ FunctionEnd
 Section
   !insertmacro CheckRunning
   SetOutPath "$INSTDIR"
+  ClearErrors
   File /oname=keyflip.exe "..\out\KeyFlip.exe"
+  IfErrors 0 +3
+    SetErrorLevel 1
+    Abort
   File "..\DATA.md"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\keyflip.lnk" "$INSTDIR\keyflip.exe"
-  CreateShortcut "$SMSTARTUP\keyflip.lnk" "$INSTDIR\keyflip.exe" "--background"
+  ReadRegStr $0 HKCU "${KEY}" "InstallLocation"
+  ${If} $0 == ""
+    CreateShortcut "$SMSTARTUP\keyflip.lnk" "$INSTDIR\keyflip.exe" "--background"
+  ${ElseIf} ${FileExists} "$SMSTARTUP\keyflip.lnk"
+    CreateShortcut "$SMSTARTUP\keyflip.lnk" "$INSTDIR\keyflip.exe" "--background"
+  ${EndIf}
+  WriteRegStr HKCU "${KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${KEY}" "DisplayName" "keyflip"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\keyflip.exe"
-  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.0.13"
+  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.0.14"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 SectionEnd
 Section "Uninstall"

@@ -496,11 +496,46 @@ static bool change(){
     }];
     diagnostic(self.monitor?@"monitor-started":@"monitor-failed");
 }
+-(void)checkUpdates {
+    NSString *bundle=NSBundle.mainBundle.bundlePath;
+    NSString *script=[NSBundle.mainBundle pathForResource:@"check-updates" ofType:@"sh"];
+    if(!script||!([bundle isEqualToString:@"/Applications/keyflip.app"]||
+                  [bundle isEqualToString:@"/Applications/KeyFlip.app"]))return;
+    NSTask *task=[NSTask new];
+    task.executableURL=[NSURL fileURLWithPath:@"/bin/bash"];
+    task.arguments=@[script,bundle,[NSString stringWithFormat:@"%d",getpid()]];
+    task.standardInput=NSFileHandle.fileHandleWithNullDevice;
+    task.standardOutput=NSFileHandle.fileHandleWithNullDevice;
+    task.standardError=NSFileHandle.fileHandleWithNullDevice;
+    [task launchAndReturnError:nil];
+}
+-(void)checkUpdateSchedule {
+    [self checkUpdates];
+    NSTimer *timer=[NSTimer scheduledTimerWithTimeInterval:86400 repeats:YES block:^(NSTimer *t){
+        [self checkUpdates];
+    }];
+    timer.tolerance=900;
+}
+-(void)toggleLogin:(id)sender {
+    SMAppService *service=SMAppService.mainAppService;
+    switch(service.status){
+        case SMAppServiceStatusEnabled:
+            [service unregisterAndReturnError:nil]; break;
+        case SMAppServiceStatusRequiresApproval:
+            [SMAppService openSystemSettingsLoginItems]; break;
+        case SMAppServiceStatusNotRegistered:
+            [service registerAndReturnError:nil]; break;
+        default: break;
+    }
+}
 -(void)clicked:(id)sender {
     if(NSApp.currentEvent.type==NSEventTypeRightMouseUp||(NSApp.currentEvent.modifierFlags&NSEventModifierFlagControl)){
         NSMenu *menu=[NSMenu new];
         NSMenuItem *permissions=[menu addItemWithTitle:@"проверить доступ" action:@selector(showPermissions:) keyEquivalent:@""];
         permissions.target=self;
+        NSMenuItem *login=[menu addItemWithTitle:@"открывать при входе" action:@selector(toggleLogin:) keyEquivalent:@""];
+        login.target=self;
+        login.state=SMAppService.mainAppService.status==SMAppServiceStatusEnabled?NSControlStateValueOn:NSControlStateValueOff;
         [menu addItemWithTitle:@"завершить keyflip" action:@selector(terminate:) keyEquivalent:@""];
         [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,-3) inView:self.item.button];return;
     }
@@ -526,14 +561,28 @@ static bool change(){
     self.icons=icons;[self drawIcon];
     self.item.button.target=self;self.item.button.action=@selector(clicked:);
     [self.item.button sendActionOn:NSEventMaskLeftMouseUp|NSEventMaskRightMouseUp];
-    if(![NSFileManager.defaultManager fileExistsAtPath:[@"~/Library/LaunchAgents/local.keyflip.login.plist" stringByExpandingTildeInPath]] &&
-       [NSBundle.mainBundle.bundlePath containsString:@"/Applications/"] && SMAppService.mainAppService.status==SMAppServiceStatusNotRegistered)
-        [SMAppService.mainAppService registerAndReturnError:nil];
+    NSUserDefaults *settings=NSUserDefaults.standardUserDefaults;
+    if(![settings boolForKey:@"loginConfigured"]&&
+       ![NSFileManager.defaultManager fileExistsAtPath:[@"~/Library/LaunchAgents/local.keyflip.login.plist" stringByExpandingTildeInPath]] &&
+       [[NSBundle.mainBundle.bundlePath stringByDeletingLastPathComponent] isEqualToString:@"/Applications"]){
+        SMAppService *service=SMAppService.mainAppService;
+        if(service.status==SMAppServiceStatusNotRegistered)[service registerAndReturnError:nil];
+        if(service.status==SMAppServiceStatusEnabled||service.status==SMAppServiceStatusRequiresApproval)
+            [settings setBool:YES forKey:@"loginConfigured"];
+    }
+    NSTimer *startupUpdate=[NSTimer scheduledTimerWithTimeInterval:60 repeats:NO block:^(NSTimer *t){
+        [self checkUpdateSchedule];
+    }];
+    startupUpdate.tolerance=15;
     [self refresh];
 }
 @end
 int main(int argc,char**argv){
  @autoreleasepool {
+    if(argc>1&&!strcmp(argv[1],"--login-status")){
+        printf("%ld\n",(long)SMAppService.mainAppService.status);
+        return 0;
+    }
     if(argc>1&&!strcmp(argv[1],"--self-test")){
         flip::Recent r;
         auto forced=manualPlan(r,1,units(@"keep xyz123"),false,false);
