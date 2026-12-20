@@ -83,7 +83,7 @@ static bool classic(HWND target, HWND field, HKL layout, unsigned snapshot){
  std::wstring s(text.data()+from,end-from);
  auto edit=recent.plan((uintptr_t)field,s,start!=end);
  if(!edit.length||edit.length>s.size()||(!edit.undo&&start==end&&edit.length>128))return false;
- s=s.substr(s.size()-edit.length);
+ s.erase(0,s.size()-edit.length);
  if(edit.output==s)return false;
  DWORD a=0,b=0;
  msg(EM_GETSEL,(WPARAM)&a,(LPARAM)&b);
@@ -95,6 +95,23 @@ static bool classic(HWND target, HWND field, HKL layout, unsigned snapshot){
  bool ok=finishEdit(target,layout,s,edit.output,snapshot,edit.undo,edit.russian());
  recent.owner=(uintptr_t)field;
  return ok;
+}
+// Keep a single SendInput batch, but avoid reserving successively larger
+// buffers while preparing one long selection.
+static std::vector<INPUT> unicodeEvents(std::wstring_view out){
+ std::vector<INPUT> events;
+ events.reserve(2*out.size());
+ for(size_t i=0;i<out.size();++i){
+    WCHAR c=out[i];
+    if(c=='\r'&&i+1<out.size()&&out[i+1]=='\n')++i;
+    if(c=='\n')c='\r';
+    for(int up=0;up<2;++up){
+      INPUT ev{};ev.type=INPUT_KEYBOARD;ev.ki.wScan=c;
+      ev.ki.dwFlags=KEYEVENTF_UNICODE|(up?KEYEVENTF_KEYUP:0);
+      events.push_back(ev);
+    }
+ }
+ return events;
 }
 static bool change(HWND target,unsigned snapshot){
  // A newer key event may have arrived while this gesture was queued.
@@ -130,23 +147,14 @@ static bool change(HWND target,unsigned snapshot){
     if(FAILED(range->MoveEndpointByRange(TextPatternRangeEndpoint_Start,range.Get(),TextPatternRangeEndpoint_End)))return rejected(__LINE__);
     if(FAILED(range->MoveEndpointByUnit(TextPatternRangeEndpoint_Start,TextUnit_Character,-length,&moved))||moved!=-length)return rejected(__LINE__);
     std::wstring check;
-    if(!readRange(range.Get(),check)||check!=s.substr(first))return rejected(__LINE__);
+    if(!readRange(range.Get(),check)||std::wstring_view(check)!=std::wstring_view(s).substr(first))return rejected(__LINE__);
     s.swap(check);
  }else if(!readRange(range.Get(),s))return rejected(__LINE__);
  if(diff)edit=recent.plan((uintptr_t)target,s,true);
- auto out=edit.output;
+ const auto &out=edit.output;
  if(out==s||!same(target)||FAILED(field->get_CurrentHasKeyboardFocus(&focused))||!focused)return rejected(__LINE__);
- std::vector<INPUT> events;
- for(size_t i=0;i<out.size();++i){
-    WCHAR c=out[i];
-    if(c=='\r'&&i+1<out.size()&&out[i+1]=='\n')++i;
-    if(c=='\n')c='\r';
-    for(int up=0;up<2;++up){
-      INPUT ev{};ev.type=INPUT_KEYBOARD;ev.ki.wScan=c;
-      ev.ki.dwFlags=KEYEVENTF_UNICODE|(up?KEYEVENTF_KEYUP:0);
-      events.push_back(ev);
-    }
- }
+ if(generation!=snapshot)return rejected(__LINE__);
+ const auto events=unicodeEvents(out);
  if(generation!=snapshot)return rejected(__LINE__);
  if(!diff&&FAILED(range->Select()))return rejected(__LINE__);
  if(generation!=snapshot||!same(target)||FAILED(field->get_CurrentHasKeyboardFocus(&focused))||!focused||generation!=snapshot)return rejected(__LINE__);

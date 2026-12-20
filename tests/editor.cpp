@@ -16,7 +16,20 @@ static DWORD WINAPI runEdit(LPVOID request){
  bool ok=change(gesture.target,gesture.snapshot);
  CoUninitialize();return ok;
 }
+static bool checkBatch(){
+ const std::wstring source={L'я',L'\r',L'\n',L'\n',0xd83d,0xde42};
+ const std::wstring expected={L'я',L'\r',L'\r',0xd83d,0xde42};
+ const auto events=unicodeEvents(source);
+ if(events.size()!=2*expected.size())return false;
+ for(size_t i=0;i<events.size();++i){
+  const auto &ev=events[i];
+  if(ev.type!=INPUT_KEYBOARD||ev.ki.wScan!=expected[i/2]||
+     ev.ki.dwFlags!=(KEYEVENTF_UNICODE|(i%2?KEYEVENTF_KEYUP:0)))return false;
+ }
+ return unicodeEvents(std::wstring(flip::limit-1,L'x')).size()==2*(flip::limit-1);
+}
 int main(){
+ if(!checkBatch())return 11;
  HWND w=CreateWindowExW(0,L"STATIC",L"KeyFlip test",WS_OVERLAPPEDWINDOW|WS_VISIBLE,20,20,500,130,nullptr,nullptr,nullptr,nullptr);
  HWND e=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,10,10,450,50,w,nullptr,nullptr,nullptr);
  SetForegroundWindow(w); SetFocus(e);pump(300);
