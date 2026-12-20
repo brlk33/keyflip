@@ -10,7 +10,7 @@ int main() {
         assert([first setData:rtf forType:NSPasteboardTypeRTF]);
         assert([second setString:@"second" forType:NSPasteboardTypeString]);
         [p clearContents];
-        assert([p writeObjects:@[first,second]]);
+        assert(([p writeObjects:@[first,second]]));
         NSArray<NSPasteboardItem *> *saved=snapshotForBatchPaste(p);
         assert(saved.count==2);
         [p prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
