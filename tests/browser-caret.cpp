@@ -48,6 +48,28 @@ int main(){
         Sleep(250);
     }
     if(!field){puts("Isolated browser fixture did not receive focus");return 3;}
+    // Window activation can briefly precede the renderer publishing its
+    // initial text and selection through UIA. Wait for a stable fixture.
+    bool fixtureReady=false;
+    for(int i=0,stable=0;i<60;++i){
+        ComPtr<IUIAutomationTextPattern> setup;
+        ComPtr<IUIAutomationTextRange> doc,caret;
+        ComPtr<IUIAutomationTextRangeArray> selection;
+        std::wstring value,prefix;
+        int n=0,delta=0;
+        bool ready=GetForegroundWindow()==target&&
+          SUCCEEDED(field->GetCurrentPatternAs(UIA_TextPatternId,IID_PPV_ARGS(&setup)))&&setup&&
+          SUCCEEDED(setup->get_DocumentRange(&doc))&&doc&&readRange(doc.Get(),value)&&value==L"prefix Z! tail"&&
+          SUCCEEDED(setup->GetSelection(&selection))&&selection&&SUCCEEDED(selection->get_Length(&n))&&n==1&&
+          SUCCEEDED(selection->GetElement(0,&caret))&&caret&&
+          SUCCEEDED(caret->CompareEndpoints(TextPatternRangeEndpoint_Start,caret.Get(),TextPatternRangeEndpoint_End,&delta))&&!delta&&
+          SUCCEEDED(doc->MoveEndpointByRange(TextPatternRangeEndpoint_End,caret.Get(),TextPatternRangeEndpoint_End))&&
+          readRange(doc.Get(),prefix)&&prefix==L"prefix Z!";
+        stable=ready?stable+1:0;
+        if(stable==3){fixtureReady=true;break;}
+        Sleep(25);
+    }
+    if(!fixtureReady){puts("Fixture text and caret did not initialize.");return 13;}
     if(!change(target,generation.load())){
         puts("A single gesture did not complete conversion");return 4;
     }

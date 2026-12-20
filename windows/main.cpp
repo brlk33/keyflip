@@ -117,13 +117,13 @@ static bool richEditWritable(HWND field){
            !(GetWindowLongPtrW(field,GWL_STYLE)&(ES_PASSWORD|ES_READONLY))&&
            SendMessageTimeoutW(field,EM_GETPASSWORDCHAR,0,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,180,&mask)&&!mask;
 }
-enum class SelectionState { invalid, originalCaret, requestedRange };
+enum class SelectionState { invalid, refreshing, originalCaret, requestedRange };
 // A provider may acknowledge Select before its editor commits the new range.
 // Wait only while the original caret is still verified, never select twice.
 template<class Read,class Delay> static SelectionState settleSelection(Read read,Delay delay){
  for(int i=0;;++i){
    const auto state=read();
-   if(state!=SelectionState::originalCaret||i==8)return state;
+   if((state!=SelectionState::originalCaret&&state!=SelectionState::refreshing)||i==8)return state;
    delay();
  }
 }
@@ -199,9 +199,11 @@ static bool change(HWND target,unsigned snapshot){
         return SelectionState::invalid;
     ComPtr<IUIAutomationTextRangeArray> selection;
     ComPtr<IUIAutomationTextRange> current;
-    if(FAILED(pattern->GetSelection(&selection))||!selection||
-       FAILED(selection->get_Length(&n))||n!=1||
-       FAILED(selection->GetElement(0,&current))||!current)return SelectionState::invalid;
+    const auto readSelection=pattern->GetSelection(&selection);
+    if(FAILED(readSelection)||!selection||FAILED(selection->get_Length(&n))||n==0)
+       return SelectionState::refreshing;
+    if(n!=1)return SelectionState::invalid;
+    if(FAILED(selection->GetElement(0,&current))||!current)return SelectionState::refreshing;
     int endsAtEnd=0,startAtStart=0,startAtEnd=0;
     if(FAILED(current->CompareEndpoints(TextPatternRangeEndpoint_End,range.Get(),
            TextPatternRangeEndpoint_End,&endsAtEnd))||endsAtEnd||
