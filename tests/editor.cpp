@@ -9,9 +9,11 @@ static void pump(int ms){
   Sleep(5);
  }
 }
-static DWORD WINAPI runEdit(LPVOID w){
+struct TestGesture{ HWND target; unsigned snapshot; };
+static DWORD WINAPI runEdit(LPVOID request){
  CoInitializeEx(nullptr,COINIT_MULTITHREADED);
- bool ok=change((HWND)w);
+ const auto &gesture=*static_cast<const TestGesture *>(request);
+ bool ok=change(gesture.target,gesture.snapshot);
  CoUninitialize();return ok;
 }
 int main(){
@@ -19,23 +21,32 @@ int main(){
  HWND e=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,10,10,450,50,w,nullptr,nullptr,nullptr);
  SetForegroundWindow(w); SetFocus(e);pump(300);
  if(GetForegroundWindow()!=w||GetFocus()!=e){puts("No desktop focus");return 2;}
- auto check=[&](const wchar_t *expected){
-   HANDLE t=CreateThread(nullptr,0,runEdit,w,0,nullptr);
+ auto check=[&](const wchar_t *expected,unsigned snapshot,bool shouldChange=true){
+   TestGesture gesture{w,snapshot};
+   HANDLE t=CreateThread(nullptr,0,runEdit,&gesture,0,nullptr);
+   if(!t)return false;
    while(WaitForSingleObject(t,0)==WAIT_TIMEOUT)pump(20);
    DWORD ok=0;GetExitCodeThread(t,&ok);CloseHandle(t);pump(250);
    wchar_t text[200]{};GetWindowTextW(e,text,200);
-   printf("change %lu length %zu expected %zu\n",ok,wcslen(text),wcslen(expected));return ok&&std::wstring(text)==expected;
+   printf("change %lu length %zu expected %zu\n",ok,wcslen(text),wcslen(expected));return (ok!=0)==shouldChange&&std::wstring(text)==expected;
  };
  SetWindowTextW(e,L"test zqwf сдщгв");SendMessageW(e,EM_SETSEL,15,15);pump(80);
- if(!check(L"test яйца cloud"))return 3;
- if(!check(L"test zqwf сдщгв"))return 4;
+ if(!check(L"test яйца cloud",generation.load()))return 3;
+ if(!check(L"test zqwf сдщгв",generation.load()))return 4;
  SetWindowTextW(e,L"xx ghbdtn vbh zz");SendMessageW(e,EM_SETSEL,3,13);pump(80);
- if(!check(L"xx привет мир zz"))return 5;
+ if(!check(L"xx привет мир zz",generation.load()))return 5;
  const std::wstring mixed=L"и потом j,yjdb yf нашем сайте и dtplt!";
  SetWindowTextW(e,mixed.c_str());SendMessageW(e,EM_SETSEL,mixed.size(),mixed.size());pump(80);
- if(!check(L"и потом обнови на нашем сайте и везде!"))return 6;
+ if(!check(L"и потом обнови на нашем сайте и везде!",generation.load()))return 6;
  DWORD start=0,end=0;SendMessageW(e,EM_GETSEL,(WPARAM)&start,(LPARAM)&end);
  if(start!=end||end!=mixed.size())return 7;
- if(!check(mixed.c_str()))return 8;
+ if(!check(mixed.c_str(),generation.load()))return 8;
+ // Reproduce a delayed request on an isolated editor. A fresh request
+ // still works afterwards, even when the editor and caret have not moved.
+ const auto stale=generation.load();
+ ++generation;
+ SetWindowTextW(e,L"ghbdtn");SendMessageW(e,EM_SETSEL,6,6);
+ if(!check(L"ghbdtn",stale,false))return 9;
+ if(!check(L"привет",generation.load()))return 10;
  DestroyWindow(w);return 0;
 }

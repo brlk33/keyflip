@@ -21,6 +21,8 @@ static unsigned previousGeneration=0;
 static bool paused;
 
 static std::atomic<bool> busy{false};
+// Only written after claiming busy; the worker reads this accepted request.
+static std::atomic<unsigned> workerGeneration{0};
 static UINT restartMsg;
 
 static int dpi=96;
@@ -63,7 +65,7 @@ static HWND focusedWindow(HWND target){
  return GetGUIThreadInfo(GetWindowThreadProcessId(target,nullptr),&info)?info.hwndFocus:nullptr;
 }
 static bool classic(HWND target, HWND field, HKL layout, unsigned snapshot){
- if(!same(target)||!IsWindowEnabled(field)||(GetWindowLongPtrW(field,GWL_STYLE)&(ES_PASSWORD|ES_READONLY)))return false;
+ if(generation!=snapshot||!same(target)||!IsWindowEnabled(field)||(GetWindowLongPtrW(field,GWL_STYLE)&(ES_PASSWORD|ES_READONLY)))return false;
  auto msg=[&](UINT id,WPARAM wp=0,LPARAM lp=0)->LRESULT{
    DWORD_PTR result=0;
    if(!SendMessageTimeoutW(field,id,wp,lp,SMTO_ABORTIFHUNG|SMTO_BLOCK,180,&result))return -1;
@@ -94,8 +96,9 @@ static bool classic(HWND target, HWND field, HKL layout, unsigned snapshot){
  recent.owner=(uintptr_t)field;
  return ok;
 }
-static bool change(HWND target){
- unsigned snapshot=generation.load();
+static bool change(HWND target,unsigned snapshot){
+ // A newer key event may have arrived while this gesture was queued.
+ if(generation!=snapshot||!same(target))return false;
  if(previousGeneration!=snapshot)recent={};
  HKL currentLayout=GetKeyboardLayout(GetWindowThreadProcessId(target,nullptr));
  HWND focus=focusedWindow(target); wchar_t name[32]{};
@@ -146,14 +149,14 @@ static bool change(HWND target){
  }
  if(generation!=snapshot)return rejected(__LINE__);
  if(!diff&&FAILED(range->Select()))return rejected(__LINE__);
- if(!same(target)||FAILED(field->get_CurrentHasKeyboardFocus(&focused))||!focused)return rejected(__LINE__);
+ if(generation!=snapshot||!same(target)||FAILED(field->get_CurrentHasKeyboardFocus(&focused))||!focused||generation!=snapshot)return rejected(__LINE__);
  if(SendInput(UINT(events.size()),events.data(),sizeof(INPUT))!=events.size())return rejected(__LINE__);
  return finishEdit(target,currentLayout,s,out,snapshot,edit.undo,edit.russian());
 }
 static DWORD WINAPI worker(LPVOID arg){
  HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
  bool ok=false;
- if(SUCCEEDED(hr)){ok=change((HWND)arg);CoUninitialize();}
+ if(SUCCEEDED(hr)){ok=change((HWND)arg,workerGeneration.load());CoUninitialize();}
  PostMessageW(window,done,ok,0);
  return 0;
 }
@@ -164,7 +167,8 @@ static LRESULT CALLBACK hook(int n,WPARAM msg,LPARAM data){
     bool shift=e.vkCode==VK_LSHIFT||e.vkCode==VK_RSHIFT||e.vkCode==VK_SHIFT;
     if(!shift)++generation;
     if(!shift||((GetAsyncKeyState(VK_MENU)|GetAsyncKeyState(VK_CONTROL)|GetAsyncKeyState(VK_LWIN)|GetAsyncKeyState(VK_RWIN))&0x8000))taps.cancel();
-    else if(taps.shift(!(e.flags&LLKHF_UP),GetTickCount64()))PostMessageW(window,toggle,0,(LPARAM)GetForegroundWindow());
+    else if(taps.shift(!(e.flags&LLKHF_UP),GetTickCount64()))
+      PostMessageW(window,toggle,(WPARAM)generation.load(),(LPARAM)GetForegroundWindow());
    }
  }
  return CallNextHookEx(keyboard,n,msg,data);
@@ -214,7 +218,8 @@ static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
    if(cmd==2)pauseApp(w);if(cmd==3)DestroyWindow(w);
   }return 0;
  case toggle:
-  if(!paused&&lp&&!busy.exchange(true)){
+  if(!paused&&lp&&wp==generation.load()&&!busy.exchange(true)){
+   workerGeneration.store((unsigned)wp);
    HANDLE th=CreateThread(nullptr,0,worker,(LPVOID)lp,0,nullptr);
    if(th)CloseHandle(th);else busy=false;
   }return 0;
