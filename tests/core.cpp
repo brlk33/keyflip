@@ -17,8 +17,32 @@ int main(){
  g.shift(true,700);g.shift(false,800);g.shift(true,1400);assert(!g.shift(false,1440));
 }
 #include "../smart.h"
+static void checkPackedWordIndex(){
+    uint16_t offsets[257]{};
+    // First/last buckets, an empty bucket, and adjacent hits in one bucket.
+    for(unsigned i=1;i<=128;++i)offsets[i]=2;
+    for(unsigned i=129;i<=255;++i)offsets[i]=3;
+    offsets[256]=4;
+    const unsigned char suffixes[]{0,0,0, 0x56,0x34,0x12, 0,0,0, 0xff,0xff,0xff};
+    const auto has=[&](uint32_t key){return flip::containsWordHash(key,offsets,suffixes);};
+    assert(has(0)&&has(0x00123456)&&has(0x80000000)&&has(0xffffffff));
+    assert(!has(1)&&!has(0x00123457)&&!has(0x01000000)&&
+           !has(0x7f000000)&&!has(0x80000001)&&!has(0xfffffffe));
+}
+static void checkPackedScoreRows(){
+    const uint16_t rows[]{0,0xffff,0x8007};
+    unsigned char scores[41]{1,0,0,0,2,91,37};
+    scores[7+33]=108;
+    assert(flip::scoreAt<34>(rows,scores,0,0)==91);
+    assert(flip::scoreAt<34>(rows,scores,0,33)==37);
+    assert(flip::scoreAt<34>(rows,scores,0,32)==0);
+    assert(flip::scoreAt<34>(rows,scores,1,33)==0);
+    assert(flip::scoreAt<34>(rows,scores,2,33)==108);
+}
 struct Cases {
  Cases(){
+    checkPackedWordIndex();
+    checkPackedScoreRows();
     flip::Recent r;
     auto check=[&](std::wstring input,std::wstring expected){
         auto e=r.plan(1,input);
@@ -45,6 +69,15 @@ struct Cases {
     check(L"привет мир and hello",L"привет мир and hello");
     check(L"выбери git status сейчас",L"выбери git status сейчас");
     check(L"открой https://site/ghbdtn потом",L"открой https://site/ghbdtn потом");
+    // No change for a long prefix; preserve both token and scan boundaries.
+    const std::wstring prefix(600,L'!');
+    check(prefix+L" привет мир ",prefix+L" привет мир ");
+    check(prefix+L" ghbdtn привет dtplt  ",prefix+L" привет привет везде  ");
+    const std::wstring fillers=L"а а а а а а а а а а а а а а а ";
+    check(L"ghbdtn "+fillers,L"привет "+fillers);
+    check(L"ghbdtn "+fillers+L"а ",L"ghbdtn "+fillers+L"а ");
+    const std::wstring longToken(65,L'я');
+    check(L"ghbdtn "+longToken+L" dtplt",L"ghbdtn "+longToken+L" везде");
     auto both=r.plan(1,L"j,yjdb yf нашем сайте и dtplt!");
     assert(both.russian());
     r.remember(1,L"j,yjdb yf нашем сайте и dtplt!",both.output);
@@ -60,6 +93,16 @@ struct Cases {
     check(L"яйца cloud",L"zqwf сдщгв");
     assert(r.plan(1,L"яйца cloud").undo);
     assert(!r.plan(2,L"яйца cloud").undo);
+    const std::wstring selection=std::wstring(flip::limit-2,L'x')+L"яц";
+    auto converted=r.plan(1,selection,true);
+    r.remember(1,selection,converted.output);
+    auto undone=r.plan(1,converted.output,true);
+    assert(undone.undo&&undone.length==selection.size()&&undone.output==selection);
+    assert(!r.plan(1,L"wrong "+converted.output,true).undo);
+    auto suffixUndo=r.plan(1,L"keep "+converted.output);
+    assert(suffixUndo.undo&&suffixUndo.length==selection.size()&&suffixUndo.output==selection);
+    r.remember(1,L"longer",L"x");
+    assert(!r.length&&!r.plan(1,converted.output,true).undo);
     assert(r.plan(1,L"hello мир",true).output==L"руддщ vbh");
  }
 } cases;

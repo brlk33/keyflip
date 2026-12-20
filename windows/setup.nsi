@@ -7,6 +7,10 @@ InstallDir "$LOCALAPPDATA\Programs\keyflip"
 InstallDirRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\keyflip" "InstallLocation"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
+!ifndef KEYFLIP_NSIS_DICT_MB
+  !define KEYFLIP_NSIS_DICT_MB 1
+!endif
+SetCompressorDictSize ${KEYFLIP_NSIS_DICT_MB}
 UninstallIcon "..\assets\icon.ico"
 !define MUI_ICON "..\assets\icon.ico"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "..\assets\banner.bmp"

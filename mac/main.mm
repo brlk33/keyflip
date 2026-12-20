@@ -27,14 +27,28 @@ static bool selection(AXUIElementRef element, CFRange &range){
 static id axRange(CFRange range){
     return CFBridgingRelease(AXValueCreate(kAXValueTypeCFRange,&range));
 }
+// AX ranges count UTF-16 code units, even though wchar_t is 32-bit on macOS.
+static constexpr NSUInteger bridgeChunk=128;
 static std::wstring units(NSString *s){
-    std::wstring out(s.length,0);
-    for(NSUInteger i=0;i<s.length;++i)out[i]=[s characterAtIndex:i];
+    const NSUInteger length=s.length;
+    std::wstring out(length,0);
+    unichar buf[bridgeChunk];
+    for(NSUInteger at=0;at<length;){
+        const auto count=std::min(bridgeChunk,length-at);
+        [s getCharacters:buf range:NSMakeRange(at,count)];
+        std::copy_n(buf,count,out.begin()+at);
+        at+=count;
+    }
     return out;
 }
 static NSString *stringOf(const std::wstring &s){
-    std::vector<unichar> u(s.begin(),s.end());
-    return [NSString stringWithCharacters:u.data() length:u.size()];
+    if(s.size()>bridgeChunk){
+        const std::vector<unichar> u(s.begin(),s.end());
+        return [NSString stringWithCharacters:u.data() length:u.size()];
+    }
+    unichar buf[bridgeChunk];
+    std::copy(s.begin(),s.end(),buf);
+    return [NSString stringWithCharacters:buf length:s.size()];
 }
 static NSString *sourceID(TISInputSourceRef s){
     return (__bridge NSString *)TISGetInputSourceProperty(s,kTISPropertyInputSourceID);
@@ -194,15 +208,27 @@ static void verifyEdit(id app,id obj,pid_t pid,CFRange range,flip::Edit edit,std
         verifyEdit(app,obj,pid,range,edit,old,generation,true,5);
     });
 }
+static bool matchesSelection(CFRange current,CFRange planned,id text,NSString *expected){
+    return current.location==planned.location&&current.length==planned.length&&
+        [text isKindOfClass:NSString.class]&&[text isEqualToString:expected];
+}
 static void finishEdit(id app,id obj,pid_t pid,CFRange range,flip::Edit edit,
                        std::wstring old,uint64_t generation,unsigned retries){
-    if(generation!=editGeneration||front()!=pid||IsSecureEventInputEnabled()||
-       ![obj isEqual:focusedElement((__bridge AXUIElementRef)app,pid)])return;
+    if(!safeEdit(app,obj,pid,generation))return;
     AXUIElementRef el=(__bridge AXUIElementRef)obj;
+
+    // Check capability before the final snapshot. An editor can change its
+    // value while an accessibility round trip is in progress.
+    Boolean writable=false;
+    const auto capability=AXUIElementIsAttributeSettable(el,kAXSelectedTextAttribute,&writable);
     CFRange check;
-    id selected=attr(el,kAXSelectedTextAttribute);
-    if(!selection(el,check)||check.location!=range.location||check.length!=range.length||
-       (selected&&![selected isEqual:stringOf(old)])){
+    NSString *expected=stringOf(old);
+    bool confirmed=false;
+    if(selection(el,check)&&check.location==range.location&&check.length==range.length){
+        id selected=attr(el,kAXSelectedTextAttribute);
+        confirmed=matchesSelection(check,range,selected?:readRange(el,range),expected);
+    }
+    if(!confirmed){
         if(retries){
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,30*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
                 finishEdit(app,obj,pid,range,edit,old,generation,retries-1);
@@ -210,17 +236,15 @@ static void finishEdit(id app,id obj,pid_t pid,CFRange range,flip::Edit edit,
         }else diagnostic(@"selection-not-confirmed");
         return;
     }
-    NSString *out=stringOf(edit.output);
-
+    if(!safeEdit(app,obj,pid,generation))return;
     // If this editor already accepted the verified Unicode path, don't wait
     // on an accessibility replacement that it previously ignored.
-    Boolean writable=false;
-    const auto capability=AXUIElementIsAttributeSettable(el,kAXSelectedTextAttribute,&writable);
     if((typingEditorPID==pid&&[typingEditor isEqual:obj])||
        capability==kAXErrorAttributeUnsupported||(capability==kAXErrorSuccess&&!writable)){
         verifyEdit(app,obj,pid,range,edit,old,generation,false,0);
         return;
     }
+    NSString *out=stringOf(edit.output);
     const auto result=AXUIElementSetAttributeValue(el,kAXSelectedTextAttribute,(__bridge CFTypeRef)out);
     const bool rejected=result==kAXErrorAttributeUnsupported||result==kAXErrorNotImplemented;
     verifyEdit(app,obj,pid,range,edit,old,generation,false,rejected?0:3);
@@ -279,14 +303,18 @@ static bool replacePlainValue(id app,id obj,pid_t pid,CFRange initial,CFRange ra
     // edit while it could still be pending; verify on a later main-queue turn.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,25*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         if(!safeEdit(app,obj,pid,generation))return;
+        // Use one value snapshot for both branches. A second read can see a
+        // different editor state and disagree with the first comparison.
+        id current=attr(el,kAXValueAttribute);
         CFRange delayedCheck;
-        if([attr(el,kAXValueAttribute) isEqual:out]){
-            AXUIElementSetAttributeValue(el,kAXSelectedTextRangeAttribute,
-                (__bridge CFTypeRef)axRange(CFRangeMake(out.length,0)));
+        if([current isEqual:out]){
+            if(!safeEdit(app,obj,pid,generation))return;
+            AXUIElementSetAttributeValue(el,kAXSelectedTextRangeAttribute,(__bridge CFTypeRef)caret);
             verifyEdit(app,obj,pid,range,edit,old,generation,true,0);
             diagnostic(@"converted-without-selection");
-        }else if([attr(el,kAXValueAttribute) isEqual:before]&&selection(el,delayedCheck)&&
-                  delayedCheck.location==initial.location&&!delayedCheck.length){
+        }else if([current isEqual:before]&&selection(el,delayedCheck)&&
+                  delayedCheck.location==initial.location&&!delayedCheck.length&&
+                  safeEdit(app,obj,pid,generation)){
             AXUIElementSetAttributeValue(el,kAXSelectedTextRangeAttribute,(__bridge CFTypeRef)axRange(range));
             finishEdit(app,obj,pid,range,edit,old,generation,5);
         }
@@ -341,8 +369,13 @@ static bool change(){
     const auto generation=++editGeneration;
     if(!selected&&replacePlainValue(app,obj,pid,initial,range,edit,old,generation))return true;
 
-    if(!selected)
+    if(!selected){
+        // The whole-value attempt may have queried the editor several times.
+        // Don't highlight a suffix from the original snapshot if it moved.
+        if(!selection(el,check)||check.location!=initial.location||check.length!=initial.length||
+           ![readRange(el,range) isEqualToString:stringOf(old)]||!safeEdit(app,obj,pid,generation))return false;
         AXUIElementSetAttributeValue(el,kAXSelectedTextRangeAttribute,(__bridge CFTypeRef)axRange(range));
+    }
     finishEdit(app,obj,pid,range,edit,old,generation,5);
     return true;
 }
@@ -624,6 +657,21 @@ int main(int argc,char**argv){
         return 0;
     }
     if(argc>1&&!strcmp(argv[1],"--self-test")){
+        // A surrogate pair straddles the chunk boundary; embedded NUL is data.
+        std::wstring bridge(bridgeChunk-1,L'x');
+        bridge += {0xd83d,0xde42,0,L'я'};
+        NSString *bridged=stringOf(bridge);
+        if(bridged.length!=bridge.size()||units(bridged)!=bridge||
+           [bridged characterAtIndex:bridgeChunk+1]!=0)return 8;
+        if(![stringOf(L"") isEqualToString:@""]||
+           ![stringOf(std::wstring(bridgeChunk,L'x')) isEqualToString:
+             [@"" stringByPaddingToLength:bridgeChunk withString:@"x" startingAtIndex:0]])return 9;
+        auto target=CFRangeMake(17,3); // Emoji uses two UTF-16 units.
+        if(!matchesSelection(target,target,@"q🙂",@"q🙂")||
+           matchesSelection(CFRangeMake(18,3),target,@"q🙂",@"q🙂")||
+           matchesSelection(CFRangeMake(17,2),target,@"q🙂",@"q🙂")||
+           matchesSelection(target,target,nil,@"q🙂")||
+           matchesSelection(target,target,@"x🙂",@"q🙂"))return 10;
         flip::Recent r;
         auto forced=manualPlan(r,1,units(@"keep xyz123"),false,false);
         if(![stringOf(forced.output) isEqual:@"чня123"]||forced.length!=6)return 3;

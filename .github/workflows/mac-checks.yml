@@ -1,0 +1,36 @@
+name: macOS checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build universal application and check layout engine
+        run: |
+          KEYFLIP_COMPACT_BUILD=0 bash build-mac.sh
+          ditto -c -k --keepParent out/keyflip.app out/keyflip-baseline.zip
+          echo "Baseline executable and archive bytes:"
+          wc -c out/keyflip.app/Contents/MacOS/keyflip out/keyflip-baseline.zip
+          bash build-mac.sh
+          echo "Compact executable bytes:"
+          clang++ -std=c++17 tests/core.cpp -o out/core-test
+          out/core-test
+          wc -c out/keyflip.app/Contents/MacOS/keyflip
+          du -sk out/keyflip.app
+      - name: Decode bundled icon resources with macOS ImageIO
+        run: |
+          sips -s format png out/keyflip.app/Contents/Resources/icon.icns --out out/decoded-app-icon.png
+          sips -s format png out/keyflip.app/Contents/Resources/tray-on.png --out out/decoded-tray-on.png
+          sips -s format png out/keyflip.app/Contents/Resources/tray-off.png --out out/decoded-tray-off.png
+      - name: Package test application
+        run: |
+          ditto -c -k --keepParent out/keyflip.app out/keyflip-app.zip
+          echo "Compact archive bytes:"
+          wc -c out/keyflip-app.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KeyFlip-Mac-Test
+          path: out/keyflip-app.zip

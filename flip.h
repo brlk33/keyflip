@@ -27,24 +27,27 @@ inline size_t start(const std::wstring &s){
     while(i&&word(s[i-1]))--i;
     return i;
 }
-inline std::wstring convert(std::wstring text){
+inline void convertInPlace(wchar_t *text,size_t size){
     static constexpr std::wstring_view a=L"qwertyuiop[]asdfghjkl;'zxcvbnm,.`QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>~";
     static constexpr std::wstring_view b=L"йцукенгшщзхъфывапролджэячсмитьбюёЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮЁ";
     static_assert(a.size()==b.size());
-    for(size_t i=0;i<text.size();){
+    for(size_t i=0;i<size;){
         if(!word(text[i])){++i;continue;}
         size_t end=i;
         bool latin=false;
-        while(end<text.size()&&word(text[end])){latin|=en(text[end]);++end;}
+        while(end<size&&word(text[end])){latin|=en(text[end]);++end;}
         for(size_t j=i;j<end;++j){
             auto c=text[j];auto p=b.find(c);
             if(p!=b.npos){text[j]=a[p];continue;}
             if(!latin)continue;
-            if(j+1==end&&end<text.size()&&(c==L','||c==L'.')&&(space(text[end])||text[end]==L'\n'))continue;
+            if(j+1==end&&end<size&&(c==L','||c==L'.')&&(space(text[end])||text[end]==L'\n'))continue;
             p=a.find(c);if(p!=a.npos)text[j]=b[p];
         }
         i=end;
     }
+}
+inline std::wstring convert(std::wstring text){
+    convertInPlace(text.data(),text.size());
     return text;
 }
 inline bool targetRussian(const std::wstring &s){
