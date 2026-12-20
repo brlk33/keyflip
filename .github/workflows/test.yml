@@ -25,6 +25,7 @@ jobs:
           for %%I in (..\out\KeyFlip.exe ..\out\KeyFlipSetup.exe) do echo Baseline %%~nxI: %%~zI bytes
           cl /std:c++17 /utf-8 /EHsc /O1 /GL /Gw /MT /DUNICODE /D_UNICODE main.cpp app.res user32.lib ole32.lib oleaut32.lib advapi32.lib gdi32.lib shell32.lib uuid.lib /Fe:..\out\KeyFlip.exe /link /SUBSYSTEM:WINDOWS /LTCG /OPT:REF,ICF || exit /b 1
           cl /std:c++17 /utf-8 /EHsc /O1 /GL /Gw /MT /DUNICODE /D_UNICODE ..\tests\editor.cpp user32.lib ole32.lib oleaut32.lib advapi32.lib gdi32.lib shell32.lib uuid.lib /Fe:..\out\editor.exe /link /SUBSYSTEM:CONSOLE /LTCG /OPT:REF,ICF || exit /b 1
+          cl /std:c++17 /utf-8 /EHsc /O1 /GL /Gw /MT /DUNICODE /D_UNICODE ..\tests\browser-caret.cpp user32.lib ole32.lib oleaut32.lib advapi32.lib gdi32.lib shell32.lib uuid.lib /Fe:..\out\browser-caret.exe /link /SUBSYSTEM:CONSOLE /LTCG /OPT:REF,ICF || exit /b 1
           "%ProgramFiles(x86)%\NSIS\makensis.exe" /DKEYFLIP_NSIS_DICT_MB=8 setup.nsi || exit /b 1
           move /y ..\out\KeyFlipSetup.exe ..\out\KeyFlipSetup-dict8.exe || exit /b 1
           "%ProgramFiles(x86)%\NSIS\makensis.exe" setup.nsi || exit /b 1
@@ -51,6 +52,9 @@ jobs:
           if (Test-Path "$dir\KeyFlip.exe") { throw 'uninstall failed' }
       - name: Native Win32 selection and undo
         run: .\out\editor.exe
+      - name: Verify the first gesture in isolated Chromium fields
+        shell: pwsh
+        run: ./tests/browser-caret.ps1
       - uses: actions/checkout@v4
         with:
           ref: 6ee1f4a84229a728d57c5ea1c1c2483b9e3fb525
