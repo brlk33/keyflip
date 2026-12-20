@@ -12,6 +12,7 @@ int main() {
         [p clearContents];
         assert(([p writeObjects:@[first,second]]));
         NSArray<NSPasteboardItem *> *saved=snapshotForBatchPaste(p);
+        if(saved.count!=2)NSLog(@"Clipboard snapshot mismatch: captured %lu, actual items %lu; types %@", (unsigned long)saved.count, (unsigned long)p.pasteboardItems.count, [p.pasteboardItems valueForKey:@"types"]);
         assert(saved.count==2);
         [p prepareForNewContentsWithOptions:NSPasteboardContentsCurrentHostOnly];
         assert([p setString:@"одним действием" forType:NSPasteboardTypeString]);

@@ -14,7 +14,10 @@ static NSArray<NSPasteboardItem *> *snapshotForBatchPaste(NSPasteboard *board) {
         if (!item.types.count) return nil;
         for (NSPasteboardType type in item.types) {
             if (![type isEqual:NSPasteboardTypeString] && ![type isEqual:NSPasteboardTypeRTF] &&
-                ![type isEqual:NSPasteboardTypeHTML]) return nil;
+                ![type isEqual:NSPasteboardTypeHTML] &&
+                ![type isEqual:@"public.utf16-plain-text"] &&
+                ![type isEqual:@"public.utf16-external-plain-text"] &&
+                ![type isEqual:@"com.apple.traditional-mac-plain-text"]) return nil;
             NSData *data = [item dataForType:type];
             if (!data || data.length > budget - total || ![copy setData:data forType:type]) return nil;
             total += data.length;
