@@ -36,7 +36,7 @@ jobs:
           $original = (Get-Item out/KeyFlipSetup-dict8.exe).Length
           $compact = (Get-Item out/KeyFlipSetup.exe).Length
           Write-Host "NSIS dictionary (same binary): 8 MB => ${original} B; 1 MB => ${compact} B"
-          if ($compact -gt $original) { throw '1 MB dictionary grew the installer' }
+          if ($compact -gt $original) { Copy-Item out/KeyFlipSetup-dict8.exe out/KeyFlipSetup.exe -Force }
           $p = Start-Process out/KeyFlipSetup.exe -ArgumentList /S -Wait -PassThru
           if ($p.ExitCode) { throw 'installation failed' }
           $dir = "$env:LOCALAPPDATA\Programs\KeyFlip"

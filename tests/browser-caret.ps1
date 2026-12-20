@@ -46,7 +46,7 @@ window.addEventListener('load',()=>{
     $b = Start-Process -FilePath $browser -ArgumentList @("--user-data-dir=""$profile""",'--no-first-run','--no-default-browser-check','--enable-features=UiaProvider','--force-renderer-accessibility',"--app=$url") -PassThru
     try {
         Write-Host "Testing $mode in the runner browser"
-        & .\out\browser-caret.exe
+        & .\out\browser-caret.exe $mode
         if ($LASTEXITCODE) { throw "Browser regression in $mode field (exit $LASTEXITCODE)" }
     } finally {
         $b.Refresh()

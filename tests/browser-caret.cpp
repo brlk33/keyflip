@@ -2,7 +2,7 @@
 #include <cstdio>
 #include "../windows/main.cpp"
 
-static constexpr wchar_t titlePrefix[]=L"KeyFlip-CI-caret-";
+static std::wstring titlePrefix;
 static BOOL CALLBACK findBrowser(HWND w,LPARAM data){
     if(!IsWindowVisible(w))return TRUE;
     wchar_t title[256]{};
@@ -16,7 +16,11 @@ static bool focusBrowser(HWND target){
     SetForegroundWindow(target);
     return GetForegroundWindow()==target;
 }
-int main(){
+int main(int argc,char **argv){
+    if(argc!=2)return 14;
+    if(!strcmp(argv[1],"search"))titlePrefix=L"KeyFlip-CI-caret-search";
+    else if(!strcmp(argv[1],"chat"))titlePrefix=L"KeyFlip-CI-caret-chat";
+    else return 14;
     if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)))return 1;
     ComPtr<IUIAutomation> ui;
     if(FAILED(CoCreateInstance(__uuidof(CUIAutomation),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&ui))))return 2;
