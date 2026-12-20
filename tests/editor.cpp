@@ -89,22 +89,23 @@ static bool clipboardText(HWND owner,const wchar_t *write,std::wstring *read){
 }
 static bool checkClipboard(HWND owner){
  std::wstring text;
- if(!clipboardText(owner,L"before",nullptr))return false;
+ if(!clipboardText(owner,L"before",nullptr)){puts("clipboard: seed failed");return false;}
  {
     BatchClipboard staged(owner);
-    if(!staged.set(L"temporary",[]{return true;})||
-       !clipboardText(owner,nullptr,&text)||text!=L"temporary")return false;
+    if(!staged.set(L"temporary",[]{return true;})){puts("clipboard: stage failed");return false;}
+    if(!clipboardText(owner,nullptr,&text)||text!=L"temporary"){puts("clipboard: staged read failed");return false;}
  }
- if(!clipboardText(owner,nullptr,&text)||text!=L"before")return false;
+ if(!clipboardText(owner,nullptr,&text)||text!=L"before"){puts("clipboard: restore failed");return false;}
  {
     BatchClipboard staged(owner);
-    if(staged.set(L"never",[]{return false;})||!clipboardText(owner,nullptr,&text)||text!=L"before")return false;
+    if(staged.set(L"never",[]{return false;})||!clipboardText(owner,nullptr,&text)||text!=L"before"){puts("clipboard: stale guard failed");return false;}
  }
  {
     BatchClipboard staged(owner);
-    if(!staged.set(L"temporary",[]{return true;})||!clipboardText(owner,L"user copied",nullptr))return false;
+    if(!staged.set(L"temporary",[]{return true;})||!clipboardText(owner,L"user copied",nullptr)){puts("clipboard: concurrent copy setup failed");return false;}
  }
- return clipboardText(owner,nullptr,&text)&&text==L"user copied";
+ if(!clipboardText(owner,nullptr,&text)||text!=L"user copied"){puts("clipboard: concurrent copy was lost");return false;}
+ return true;
 }
 int main(){
  if(!checkDelayedSelection())return 35;

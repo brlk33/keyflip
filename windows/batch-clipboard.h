@@ -53,9 +53,12 @@ public:
     bool ok=true;
     SIZE_T left=32u*1024u*1024u;
     std::vector<UINT> formats;
-    SetLastError(ERROR_SUCCESS);
-    for(UINT f=EnumClipboardFormats(0);f;f=EnumClipboardFormats(f))formats.push_back(f);
-    if(GetLastError()!=ERROR_SUCCESS)ok=false;
+    for(UINT f=0;;){
+       SetLastError(ERROR_SUCCESS);
+       f=EnumClipboardFormats(f);
+       if(!f){if(GetLastError()!=ERROR_SUCCESS)ok=false;break;}
+       formats.push_back(f);
+    }
     for(auto f:formats){
        if(!ok||!plain(f)){ok=false;break;}
        auto data=GetClipboardData(f);
@@ -80,8 +83,10 @@ public:
     }
     if(excluded)GlobalFree(excluded);
     if(payload)GlobalFree(payload);
-    if(active)staged=GetClipboardSequenceNumber();
     CloseClipboard();
+    // Closing publishes Windows' synthesized text formats too, so capture
+    // the sequence only after the clipboard has been closed.
+    if(active)staged=GetClipboardSequenceNumber();
     return active;
  }
  void restore(){
