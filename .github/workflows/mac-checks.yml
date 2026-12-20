@@ -1,0 +1,18 @@
+name: macOS checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build universal application and check layout engine
+        run: |
+          bash build-mac.sh
+          out/keyflip.app/Contents/MacOS/keyflip --self-test
+      - name: Test pasteboard preservation and ownership on a private pasteboard
+        run: |
+          clang++ -std=c++17 -fobjc-arc -framework AppKit tests/mac-batch-paste.mm -o out/batch-paste-test
+          out/batch-paste-test
