@@ -88,11 +88,21 @@ static bool classic(HWND target, HWND field, HKL layout, unsigned snapshot){
  DWORD a=0,b=0;
  msg(EM_GETSEL,(WPARAM)&a,(LPARAM)&b);
  if(a!=start||b!=end||!same(target)||generation!=snapshot||focusedWindow(target)!=field)return false;
+ // The range can stay put while the editor replaces its contents.
+ const auto stillCurrent=[&](DWORD left,std::wstring_view expected){
+   if(generation!=snapshot||!same(target)||focusedWindow(target)!=field)return false;
+   if(!IsWindowEnabled(field)||(GetWindowLongPtrW(field,GWL_STYLE)&(ES_PASSWORD|ES_READONLY))||
+      msg(EM_GETPASSWORDCHAR)!=0)return false;
+   if(msg(WM_GETTEXT,end+1,(LPARAM)text.data())!=end||
+      std::wstring_view(text.data()+end-expected.size(),expected.size())!=expected)return false;
+   if(msg(EM_GETSEL,(WPARAM)&a,(LPARAM)&b)==-1)return false;
+   return a==left&&b==end&&generation==snapshot&&same(target)&&focusedWindow(target)==field;
+ };
  if(start==end)msg(EM_SETSEL,end-edit.length,end);
- msg(EM_GETSEL,(WPARAM)&a,(LPARAM)&b);
- // Selection messages can move focus within the same foreground window.
- if(a!=end-edit.length||b!=end||!same(target)||generation!=snapshot||focusedWindow(target)!=field)return false;
+ if(!stillCurrent(end-edit.length,s))return false;
  if(msg(EM_REPLACESEL,TRUE,(LPARAM)edit.output.c_str())==-1)return false;
+ // EM_REPLACESEL has no success result. Never arm undo on a rejected write.
+ if(!stillCurrent(end,edit.output))return false;
  bool ok=finishEdit(target,layout,s,edit.output,snapshot,edit.undo,edit.russian());
  recent.owner=(uintptr_t)field;
  return ok;
@@ -153,12 +163,39 @@ static bool change(HWND target,unsigned snapshot){
  }else if(!readRange(range.Get(),s))return rejected(__LINE__);
  if(diff)edit=recent.plan((uintptr_t)target,s,true);
  const auto &out=edit.output;
- if(out==s||!same(target)||FAILED(field->get_CurrentHasKeyboardFocus(&focused))||!focused)return rejected(__LINE__);
- if(generation!=snapshot)return rejected(__LINE__);
+ if(out==s||generation!=snapshot||!same(target))return rejected(__LINE__);
+ // UIA TextPattern has no atomic replacement. Never replay characters
+ // into Photoshop or an editor whose identity cannot be checked.
+ DWORD pid=0;
+ GetWindowThreadProcessId(target,&pid);
+ HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
+ if(!process)return false;
+ wchar_t executable[MAX_PATH]{};
+ DWORD size=MAX_PATH;
+ bool named=QueryFullProcessImageNameW(process,0,executable,&size)!=0;
+ CloseHandle(process);
+ const auto *base=wcsrchr(executable,L'\\');
+ if(!named||!base||!lstrcmpiW(base+1,L"Photoshop.exe"))return false;
+ const auto focusedAndWritable=[&]{
+    BOOL enabled=FALSE;
+    return generation==snapshot&&same(target)&&focusedWindow(target)==focus&&
+        SUCCEEDED(field->get_CurrentIsEnabled(&enabled))&&enabled&&
+        SUCCEEDED(field->get_CurrentIsPassword(&secret))&&!secret&&
+        SUCCEEDED(field->get_CurrentHasKeyboardFocus(&focused))&&focused;
+ };
  auto events=unicodeEvents(out);
- if(generation!=snapshot)return rejected(__LINE__);
+ if(!focusedAndWritable()||generation!=snapshot)return rejected(__LINE__);
  if(!diff&&FAILED(range->Select()))return rejected(__LINE__);
- if(generation!=snapshot||!same(target)||FAILED(field->get_CurrentHasKeyboardFocus(&focused))||!focused||generation!=snapshot)return rejected(__LINE__);
+ ComPtr<IUIAutomationTextRangeArray> selection;
+ ComPtr<IUIAutomationTextRange> current;
+ BOOL equal=FALSE;
+ std::wstring selected;
+ if(FAILED(pattern->GetSelection(&selection))||!selection||
+    FAILED(selection->get_Length(&n))||n!=1||
+    FAILED(selection->GetElement(0,&current))||!current||
+    FAILED(current->Compare(range.Get(),&equal))||!equal||
+    !readRange(current.Get(),selected)||selected!=s||
+    !focusedAndWritable()||generation!=snapshot||!same(target))return rejected(__LINE__);
  if(SendInput(UINT(events.size()),events.data(),sizeof(INPUT))!=events.size())return rejected(__LINE__);
  return finishEdit(target,currentLayout,s,out,snapshot,edit.undo,edit.russian());
 }
