@@ -20,6 +20,10 @@ jobs:
           out/core-test
           wc -c out/keyflip.app/Contents/MacOS/keyflip
           du -sk out/keyflip.app
+      - name: Test pasteboard preservation and ownership on a private pasteboard
+        run: |
+          clang++ -std=c++17 -fobjc-arc -framework AppKit tests/mac-batch-paste.mm -o out/batch-paste-test
+          out/batch-paste-test
       - name: Decode bundled icon resources with macOS ImageIO
         run: |
           sips -s format png out/keyflip.app/Contents/Resources/icon.icns --out out/decoded-app-icon.png
