@@ -104,6 +104,20 @@ inline bool dottedName(std::wstring_view token){
     return std::all_of(token.begin()+dot+1,token.end(),en)&&
            std::all_of(token.begin(),token.begin()+dot,[](wchar_t c){return en(c)||c==L'.'||c==L'-';});
 }
+// Compare the model's end markers directly, independent of word length.
+// If both endings are plausible, prefer retaining the physical letter.
+inline bool plausibleYuEnding(const wchar_t *stem,size_t length){
+    auto index=[](wchar_t c)->unsigned{
+        if(c>=L'А'&&c<=L'Я')c+=32;
+        return c==L'ё'||c==L'Ё'?33:c-L'а'+1;
+    };
+    if(length<2||!ru(stem[length-2])||!ru(stem[length-1]))return false;
+    auto endScore=[](unsigned first,unsigned second){
+        return scoreAt<34>(ruScoreRows,ruScores,first*34+second,0);
+    };
+    const unsigned last=index(stem[length-1]);
+    return endScore(last,index(L'ю'))+18>=endScore(index(stem[length-2]),last);
+}
 inline Token analyzeToken(std::wstring_view token,size_t pos){
     Token hit{pos,token.size(),-1,Guess::keep,false};
     // Keep an ordinary sentence terminator if it follows a recognizable
@@ -135,7 +149,8 @@ inline Token analyzeToken(std::wstring_view token,size_t pos){
         while(!body.empty()&&(body.back()==L','||body.back()==L'.'))body.remove_suffix(1);
         const auto candidate=body.size()==token.size()?to:flippedQuality(body);
         const auto extension=body.substr(body.rfind(L'.')+1);
-        if(!candidate.known&&(candidate.score<60||quality(extension).score>=18))return hit;
+        if(!candidate.known&&guess(extension.size(),quality(extension),flippedQuality(extension))!=Guess::change)
+            return hit;
     }
     auto sample=token;
     if(!from.known&&!to.known){
@@ -149,8 +164,12 @@ inline Token analyzeToken(std::wstring_view token,size_t pos){
             // Keep the experiment's structural evidence. A final key may
             // complete a real word (б or ю), so compare both readings.
             const bool keep=source.score>=42&&source.score>target.score+18&&source.score>to.score+8;
+            // With a strong full reading, a dot may be the last letter
+            // of a verb or noun. Do not cut it off on a small average gain.
+            const bool plausibleFinalYu=!russian&&suffix==L"."&&to.score>=42&&
+                plausibleYuEnding(converted,stem.size());
             const bool change=target.score>=42&&target.score>source.score+18&&
-                (russian||(suffix.size()==1&&target.score>=to.score+4));
+                (russian||(!plausibleFinalYu&&suffix.size()==1&&target.score>=to.score+4));
             if(!indexed&&!(punctuation&&stem.size()>=5&&(keep||change)))continue;
             sample=stem;
             from=source;

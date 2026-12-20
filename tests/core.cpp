@@ -77,7 +77,7 @@ struct Cases {
         check(L"start "+mistyped+L", end",L"start "+term+L", end");
         check(L"start "+term+L",",L"start "+term+L",");
     }
-    const std::wstring finalLetter[]{L"фотоклуб",L"звукоклуб",L"перелинковываю"};
+    const std::wstring finalLetter[]{L"фотоклуб",L"звукоклуб",L"перелинковываю",L"фоткаю",L"флюорография"};
     for(const auto &term:finalLetter)
         check(L"start "+flip::convert(term)+L" end",L"start "+term+L" end");
     check(L"start гтзкусщьзщыув. end",L"start unprecomposed. end");
