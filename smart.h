@@ -123,24 +123,48 @@ inline Token analyzeToken(std::wstring_view token,size_t pos){
         convertInPlace(converted,sample.size());
         return quality(std::wstring_view(converted,sample.size()));
     };
-    auto evidence=token;
+    auto evidence=token, shaped=std::wstring_view{};
     bool recognized=false;
-    Quality from{},to{};
+    Quality from{},to{},fullFrom{},fullTo{},shapedFrom{},shapedTo{};
     for(;;){
         from=quality(evidence);
         to=flippedQuality(evidence);
         recognized=from.known||to.known;
+        if(evidence.size()==token.size()){
+            fullFrom=from;
+            fullTo=to;
+        }else if(!recognized&&shaped.empty()&&evidence.size()>=5&&
+                 token.substr(evidence.size()).find_first_not_of(L",.")==std::wstring_view::npos){
+            // Punctuation can hide evidence from the trigram model. When
+            // neither form is in the index, compare the shapes without it.
+            const bool keep=from.score>=42&&from.score>to.score+18&&from.score>fullTo.score+8;
+            // Latin comma/period might actually be Russian б/ю. Keep a
+            // plausible final letter unless the shortened form scores better.
+            const bool change=to.score>=42&&to.score>from.score+18&&
+                (russian||(token.size()==evidence.size()+1&&to.score>=fullTo.score+4));
+            if(keep||change){
+                shaped=evidence;
+                shapedFrom=from;
+                shapedTo=to;
+            }
+        }
         if(recognized||evidence.empty()||
            std::wstring_view(L",.:;").find(evidence.back())==std::wstring_view::npos)break;
         evidence.remove_suffix(1);
     }
     const auto suffix=token.substr(evidence.size());
     if(recognized&&(russian||suffix.find_first_of(L":;")==std::wstring_view::npos))token=evidence;
-    const auto &sample=recognized?evidence:token;
-    if(!recognized&&token!=evidence){
-        from=quality(token);
-        to=flippedQuality(token);
+    if(!recognized){
+        if(!shaped.empty()){
+            token=shaped;
+            from=shapedFrom;
+            to=shapedTo;
+        }else {
+            from=fullFrom;
+            to=fullTo;
+        }
     }
+    const auto &sample=recognized?evidence:token;
     hit.length=token.size();
     hit.decision=sample.empty()||(!std::any_of(sample.begin(),sample.end(),en)&&
         !std::any_of(sample.begin(),sample.end(),ru))?Guess::keep:guess(sample.size(),from,to);

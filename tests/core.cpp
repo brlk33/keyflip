@@ -67,6 +67,21 @@ struct Cases {
     check(L"открой support@example.com github.com и dtplt",L"открой support@example.com github.com и везде");
     check(L"ghbdtn vbh please",L"привет мир please");
     check(L"привет мир and hello",L"привет мир and hello");
+    // These terms and their wrong-layout variants are outside the compact
+    // word index: the decision comes from letter combinations, not names.
+    const std::wstring rare[]{L"перескриншотить",L"дорефакторить",L"яйцесклейка",
+                             L"rerigging",L"unprecomposed",L"clipmorphing"};
+    for(const auto &term:rare){
+        const auto mistyped=flip::convert(term);
+        assert(!flip::quality(term).known&&!flip::quality(mistyped).known);
+        check(L"start "+mistyped+L", end",L"start "+term+L", end");
+        check(L"start "+term+L",",L"start "+term+L",");
+    }
+    const std::wstring finalLetter[]{L"фотоклуб",L"звукоклуб",L"перелинковываю"};
+    for(const auto &term:finalLetter)
+        check(L"start "+flip::convert(term)+L" end",L"start "+term+L" end");
+    check(L"start гтзкусщьзщыув. end",L"start unprecomposed. end");
+    check(L"support@example.com, @clipmorphing",L"support@example.com, @clipmorphing");
     check(L"выбери git status сейчас",L"выбери git status сейчас");
     check(L"открой https://site/ghbdtn потом",L"открой https://site/ghbdtn потом");
     // No change for a long prefix; preserve both token and scan boundaries.
