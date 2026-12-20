@@ -105,6 +105,15 @@ static bool checkClipboard(HWND owner){
     if(!staged.set(L"temporary",[]{return true;})||!clipboardText(owner,L"user copied",nullptr)){puts("clipboard: concurrent copy setup failed");return false;}
  }
  if(!clipboardText(owner,nullptr,&text)||text!=L"user copied"){puts("clipboard: concurrent copy was lost");return false;}
+ if(!clipboardText(owner,L"before",nullptr))return false;
+ {
+    BatchClipboard staged(owner);
+    if(!staged.capture()||!clipboardText(owner,L"new copy",nullptr)||
+       staged.set(L"never",[]{return true;})||
+       !clipboardText(owner,nullptr,&text)||text!=L"new copy"){
+       puts("clipboard: copy during target selection was not respected");return false;
+    }
+ }
  return true;
 }
 int main(){

@@ -6,9 +6,10 @@
 class BatchClipboard {
  HWND owner;
  UINT marker=RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
- DWORD staged=0;
- bool active=false;
- struct Item { UINT format; HGLOBAL data; };
+ DWORD staged=0,source=0;
+ HWND sourceOwner=nullptr;
+ bool active=false,captured=false;
+ struct Item { UINT format; HANDLE data; };
  std::vector<Item> saved;
  static HGLOBAL bytes(const void *src,SIZE_T length) {
     auto h=GlobalAlloc(GMEM_MOVEABLE,length);
@@ -16,6 +17,19 @@ class BatchClipboard {
     auto p=GlobalLock(h);
     if(!p){GlobalFree(h);return nullptr;}
     std::memcpy(p,src,length);GlobalUnlock(h);return h;
+ }
+ static void freeItem(Item &i){
+    if(!i.data)return;
+    if(i.format==CF_BITMAP)DeleteObject(i.data);
+    else GlobalFree(i.data);
+    i.data=nullptr;
+ }
+ bool open(){
+    for(int i=0;i<8;++i){
+       if(OpenClipboard(owner))return true;
+       Sleep(5);
+    }
+    return false;
  }
  static bool plain(UINT f) {
     if(f==CF_TEXT||f==CF_OEMTEXT||f==CF_UNICODETEXT||f==CF_LOCALE||
@@ -45,13 +59,13 @@ public:
  BatchClipboard& operator=(const BatchClipboard&)=delete;
  ~BatchClipboard(){
     restore();
-    for(auto &item:saved)if(item.data)GlobalFree(item.data);
+    for(auto &item:saved)freeItem(item);
  }
- template<class Ready> bool set(const std::wstring &s,Ready ready) {
-    if(!owner||!marker||s.find(L'\0')!=std::wstring::npos)return false;
-    if(!OpenClipboard(owner))return false;
+ bool capture() {
+    if(captured)return true;
+    if(!owner||!marker||!open())return false;
     bool ok=true;
-    SIZE_T left=32u*1024u*1024u;
+    SIZE_T left=128u*1024u*1024u;
     std::vector<UINT> formats;
     for(UINT f=0;;){
        SetLastError(ERROR_SUCCESS);
@@ -60,8 +74,20 @@ public:
        formats.push_back(f);
     }
     for(auto f:formats){
-       if(!ok||!plain(f)){ok=false;break;}
+       if(!ok||(f!=CF_BITMAP&&!plain(f))){ok=false;break;}
        auto data=GetClipboardData(f);
+       if(f==CF_BITMAP){
+          BITMAP bm{};
+          if(!data||GetObjectW(data,sizeof bm,&bm)!=sizeof bm||
+             bm.bmWidth<=0||bm.bmHeight<=0||
+             uint64_t(bm.bmWidth)*uint64_t(bm.bmHeight)>left/4){
+             ok=false;break;
+          }
+          HANDLE copy=CopyImage(data,IMAGE_BITMAP,0,0,LR_CREATEDIBSECTION);
+          if(!copy){ok=false;break;}
+          saved.push_back({f,copy});left-=size_t(bm.bmWidth)*size_t(bm.bmHeight)*4;
+          continue;
+       }
        const SIZE_T len=data?GlobalSize(data):0;
        auto p=len&&len<=left?GlobalLock(data):nullptr;
        if(!p){ok=false;break;}
@@ -69,9 +95,20 @@ public:
        if(!copy){ok=false;break;}
        saved.push_back({f,copy});left-=len;
     }
+    sourceOwner=GetClipboardOwner();
+    source=GetClipboardSequenceNumber();
+    CloseClipboard();
+    if(!ok){for(auto &item:saved)freeItem(item);saved.clear();}
+    return captured=ok;
+ }
+ template<class Ready> bool set(const std::wstring &s,Ready ready) {
+    if(s.find(L'\0')!=std::wstring::npos||!capture()||!open())return false;
+    if(GetClipboardOwner()!=sourceOwner||GetClipboardSequenceNumber()!=source){
+       CloseClipboard();return false;
+    }
     DWORD value=0;
-    HGLOBAL excluded=ok?bytes(&value,sizeof value):nullptr;
-    HGLOBAL payload=ok?bytes(s.c_str(),(s.size()+1)*sizeof(wchar_t)):nullptr;
+    HGLOBAL excluded=bytes(&value,sizeof value);
+    HGLOBAL payload=bytes(s.c_str(),(s.size()+1)*sizeof(wchar_t));
     if(excluded&&payload&&ready()&&EmptyClipboard()){
        if(SetClipboardData(marker,excluded)){
           excluded=nullptr;

@@ -224,6 +224,8 @@ static bool change(HWND target,unsigned snapshot){
        SUCCEEDED(caret->MoveEndpointByRange(TextPatternRangeEndpoint_Start,range.Get(),TextPatternRangeEndpoint_End))&&
        selectionState()==SelectionState::requestedRange)caret->Select();
  };
+ BatchClipboard clipboard(window);
+ if(!clipboard.capture())return rejected(__LINE__);
  if(!diff){
     if(selectionState()!=SelectionState::originalCaret)return rejected(__LINE__);
     if(FAILED(range->Select())){restoreCaret();return rejected(__LINE__);}
@@ -232,7 +234,6 @@ static bool change(HWND target,unsigned snapshot){
     }
  }
  if(selectionState()!=SelectionState::requestedRange){restoreCaret();return rejected(__LINE__);}
- BatchClipboard clipboard(window);
  if(!clipboard.set(out,[&]{return generation==snapshot&&same(target)&&focusedWindow(target)==focus;})||
     selectionState()!=SelectionState::requestedRange||!sendOnePaste()){
     clipboard.restore();restoreCaret();return rejected(__LINE__);

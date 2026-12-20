@@ -36,6 +36,13 @@ int main(int argc,char **argv){
     if(!EmptyClipboard()||!SetClipboardData(CF_UNICODETEXT,sample)){
         GlobalFree(sample);CloseClipboard();return 9;
     }
+    // Reproduce clipboard state after a Windows screenshot, without using
+    // any real screenshot or clipboard owned by a person.
+    auto bitmap=CreateBitmap(2,2,1,32,nullptr);
+    if(!bitmap||!SetClipboardData(CF_BITMAP,bitmap)){
+        if(bitmap)DeleteObject(bitmap);
+        CloseClipboard();return 15;
+    }
     CloseClipboard();
     HWND target=nullptr;
     ComPtr<IUIAutomationElement> field;
@@ -82,8 +89,11 @@ int main(int argc,char **argv){
     auto restoredText=restored?static_cast<const wchar_t*>(GlobalLock(restored)):nullptr;
     const bool restoredOK=restoredText&&std::wstring_view(restoredText)==original;
     if(restoredText)GlobalUnlock(restored);
+    BITMAP dims{};
+    auto restoredBitmap=GetClipboardData(CF_BITMAP);
+    const bool bitmapOK=restoredBitmap&&GetObjectW(restoredBitmap,sizeof dims,&dims)==sizeof dims&&dims.bmWidth==2&&dims.bmHeight==2;
     CloseClipboard();
-    if(!restoredOK){puts("Previous clipboard text was not restored.");return 11;}
+    if(!restoredOK||!bitmapOK){puts("Previous clipboard text was not restored.");return 11;}
     ComPtr<IUIAutomationTextPattern> text;
     if(FAILED(field->GetCurrentPatternAs(UIA_TextPatternId,IID_PPV_ARGS(&text)))||!text)return 5;
     for(int i=0;i<40;++i){
