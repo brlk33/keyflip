@@ -10,6 +10,18 @@ def emit(name,data,kind):
     print('inline constexpr '+kind+' '+name+'[]={',file=out)
     for i in range(0,len(data),32):print(','.join(map(str,data[i:i+32]))+',',file=out)
     print('};',file=out)
+def emit_words(lang, words):
+    # The high byte is implied by its bucket.  A 16-bit index is sufficient
+    # because the training pipeline keeps at most 16,000 words per language.
+    offsets=[0]*257
+    suffixes=[]
+    for word in sorted(set(words)):
+        offsets[(word>>24)+1]+=1
+        suffixes.extend((word&255,(word>>8)&255,(word>>16)&255))
+    for i in range(1,len(offsets)):offsets[i]+=offsets[i-1]
+    assert offsets[-1]<=65535
+    emit(lang+'WordOffsets',offsets,'uint16_t')
+    emit(lang+'WordSuffixes',suffixes,'unsigned char')
 Path('out').mkdir(exist_ok=True)
 with open('model.h','w') as out:
     print('// FrequencyWords 2018, adapted under CC BY-SA 4.0. See DATA.md.',file=out)
@@ -29,5 +41,5 @@ with open('model.h','w') as out:
             seq=[0]+[1+letters.index(c) for c in word]+[0]
             for a,b,c in zip(seq,seq[1:],seq[2:]):
                 counts[(a*n+b)*n+c]+=int(count)**.4
-        emit(lang+'Words',sorted(set(words[:16000])),'uint32_t')
+        emit_words(lang,words[:16000])
         emit(lang+'Chars',[round(10*math.log(1+x)) for x in counts],'unsigned char')

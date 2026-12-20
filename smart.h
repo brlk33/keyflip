@@ -10,6 +10,19 @@ inline uint32_t fingerprint(std::wstring_view word){
     for(auto c:word)h=(h^uint32_t(c))*16777619u;
     return h;
 }
+inline bool containsWordHash(uint32_t hash,const uint16_t *offsets,const unsigned char *suffixes){
+    const unsigned bucket=hash>>24, key=hash&0xffffff;
+    unsigned lo=offsets[bucket],hi=offsets[bucket+1];
+    while(lo<hi){
+        const unsigned mid=lo+(hi-lo)/2;
+        const auto *p=suffixes+3*mid;
+        const unsigned value=unsigned(p[0])|(unsigned(p[1])<<8)|(unsigned(p[2])<<16);
+        if(value==key)return true;
+        if(value<key)lo=mid+1;
+        else hi=mid;
+    }
+    return false;
+}
 struct Quality {bool known; double score;};
 inline Quality quality(std::wstring_view s){
     if(s.empty())return {false,0};
@@ -29,8 +42,8 @@ inline Quality quality(std::wstring_view s){
         state=(state%n)*n+next;
     }
     score+=data[state*n];
-    bool known=rus?std::binary_search(std::begin(ruWords),std::end(ruWords),hash):
-                   std::binary_search(std::begin(enWords),std::end(enWords),hash);
+    bool known=rus?containsWordHash(hash,ruWordOffsets,ruWordSuffixes):
+                   containsWordHash(hash,enWordOffsets,enWordSuffixes);
     return {known,score/s.size()};
 }
 enum class Guess {keep,change,unsure};

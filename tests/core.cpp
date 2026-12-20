@@ -17,8 +17,21 @@ int main(){
  g.shift(true,700);g.shift(false,800);g.shift(true,1400);assert(!g.shift(false,1440));
 }
 #include "../smart.h"
+static void checkPackedWordIndex(){
+    uint16_t offsets[257]{};
+    // First/last buckets, an empty bucket, and adjacent hits in one bucket.
+    for(unsigned i=1;i<=128;++i)offsets[i]=2;
+    for(unsigned i=129;i<=255;++i)offsets[i]=3;
+    offsets[256]=4;
+    const unsigned char suffixes[]{0,0,0, 0x56,0x34,0x12, 0,0,0, 0xff,0xff,0xff};
+    const auto has=[&](uint32_t key){return flip::containsWordHash(key,offsets,suffixes);};
+    assert(has(0)&&has(0x00123456)&&has(0x80000000)&&has(0xffffffff));
+    assert(!has(1)&&!has(0x00123457)&&!has(0x01000000)&&
+           !has(0x7f000000)&&!has(0x80000001)&&!has(0xfffffffe));
+}
 struct Cases {
  Cases(){
+    checkPackedWordIndex();
     flip::Recent r;
     auto check=[&](std::wstring input,std::wstring expected){
         auto e=r.plan(1,input);
