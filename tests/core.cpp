@@ -67,6 +67,31 @@ struct Cases {
     check(L"открой support@example.com github.com и dtplt",L"открой support@example.com github.com и везде");
     check(L"ghbdtn vbh please",L"привет мир please");
     check(L"привет мир and hello",L"привет мир and hello");
+    // These terms and their wrong-layout variants are outside the compact
+    // word index: the decision comes from letter combinations, not names.
+    const std::wstring rare[]{L"перескриншотить",L"дорефакторить",L"яйцесклейка",
+                             L"rerigging",L"unprecomposed",L"clipmorphing"};
+    for(const auto &term:rare){
+        const auto mistyped=flip::convert(term);
+        assert(!flip::quality(term).known&&!flip::quality(mistyped).known);
+        check(L"start "+mistyped+L", end",L"start "+term+L", end");
+        check(L"start "+term+L",",L"start "+term+L",");
+    }
+    const std::wstring finalLetter[]{L"фотоклуб",L"звукоклуб",L"перелинковываю"};
+    for(const auto &term:finalLetter)
+        check(L"start "+flip::convert(term)+L" end",L"start "+term+L" end");
+    check(L"start гтзкусщьзщыув. end",L"start unprecomposed. end");
+    check(L"support@example.com, @clipmorphing",L"support@example.com, @clipmorphing");
+    check(L"gthtcrhbyijnbnm,",L"перескриншотить,");
+    check(L"j,yjdb yf нашем сайте и dtplt",L"обнови на нашем сайте и везде");
+    check(L"ghbdtn.dev dtplt",L"ghbdtn.dev везде");
+    check(L"SDK",L"SDK");
+    check(L"rjvgm.nth",L"компьютер");
+    check(L"ghbdtn 📽️ Zoë dtplt",L"привет 📽️ Zoë везде");
+    check(L"clipmorphing, ghbdtn",L"clipmorphing, привет");
+    check(L"ghbdtn и gthtcrhbyijnbnm, потом dtplt!",L"привет и перескриншотить, потом везде!");
+    check(L"ghbdtn Анна, https://example.dev/a q@b.ru /tmp/x dtplt",L"привет Анна, https://example.dev/a q@b.ru /tmp/x везде");
+    assert(r.plan(1,L"SDK",true).output==L"ЫВЛ");
     check(L"выбери git status сейчас",L"выбери git status сейчас");
     check(L"открой https://site/ghbdtn потом",L"открой https://site/ghbdtn потом");
     // No change for a long prefix; preserve both token and scan boundaries.

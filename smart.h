@@ -93,15 +93,14 @@ struct Token {
     bool anchor;
 };
 inline bool protectedToken(std::wstring_view s){
-    if(s.empty()||s.front()==L'@'||s.front()==L'#'||s.find_first_of(L"/\\@_=0123456789")!=s.npos)
-        return true;
-    const auto dot=s.find(L'.');
-    if(dot!=s.npos&&dot>0&&std::all_of(s.begin(),s.begin()+dot,en)){
-        const auto ext=s.substr(dot+1);
-        for(auto domain:{L"com",L"org",L"net",L"edu",L"gov",L"ru",L"io",L"art",L"рф"})
-            if(ext==domain||(ext.size()>0&&ext.back()==L'.'&&ext.substr(0,ext.size()-1)==domain))return true;
-    }
-    return false;
+    return s.empty()||s.front()==L'#'||s.find_first_of(L"/\\@_=0123456789")!=s.npos;
+}
+inline bool dottedName(std::wstring_view token){
+    while(!token.empty()&&(token.back()==L','||token.back()==L'.'))token.remove_suffix(1);
+    const auto dot=token.rfind(L'.');
+    if(dot==token.npos||!dot||token.size()-dot<3)return false;
+    return std::all_of(token.begin()+dot+1,token.end(),en)&&
+           std::all_of(token.begin(),token.begin()+dot,[](wchar_t c){return en(c)||c==L'.'||c==L'-';});
 }
 inline Token analyzeToken(std::wstring_view token,size_t pos){
     Token hit{pos,token.size(),-1,Guess::keep,false};
@@ -123,23 +122,40 @@ inline Token analyzeToken(std::wstring_view token,size_t pos){
         convertInPlace(converted,sample.size());
         return quality(std::wstring_view(converted,sample.size()));
     };
-    auto evidence=token;
-    bool recognized=false;
-    Quality from{},to{};
-    for(;;){
-        from=quality(evidence);
-        to=flippedQuality(evidence);
-        recognized=from.known||to.known;
-        if(recognized||evidence.empty()||
-           std::wstring_view(L",.:;").find(evidence.back())==std::wstring_view::npos)break;
-        evidence.remove_suffix(1);
+    if(token.size()>smartTokenSpan)return hit;
+    auto from=quality(token);
+    auto to=flippedQuality(token);
+    // A period inside a Latin token can be the key for ю.
+    if(latin&&dottedName(token)){
+        // Do not mistake every ю for a file extension. Require strong
+        // word evidence and an implausible Latin suffix for unknown words.
+        auto body=token;
+        while(!body.empty()&&(body.back()==L','||body.back()==L'.'))body.remove_suffix(1);
+        const auto candidate=body.size()==token.size()?to:flippedQuality(body);
+        const auto extension=body.substr(body.rfind(L'.')+1);
+        if(!candidate.known&&(candidate.score<60||quality(extension).score>=18))return hit;
     }
-    const auto suffix=token.substr(evidence.size());
-    if(recognized&&(russian||suffix.find_first_of(L":;")==std::wstring_view::npos))token=evidence;
-    const auto &sample=recognized?evidence:token;
-    if(!recognized&&token!=evidence){
-        from=quality(token);
-        to=flippedQuality(token);
+    auto sample=token;
+    if(!from.known&&!to.known){
+        auto stem=token;
+        while(stem.size()>1&&std::wstring_view(L",.:;").find(stem.back())!=stem.npos){
+            stem.remove_suffix(1);
+            const auto source=quality(stem), target=flippedQuality(stem);
+            const auto suffix=token.substr(stem.size());
+            const bool punctuation=suffix.find_first_not_of(L",.")==suffix.npos;
+            const bool indexed=source.known||target.known;
+            // Keep the experiment's structural evidence. A final key may
+            // complete a real word (б or ю), so compare both readings.
+            const bool keep=source.score>=42&&source.score>target.score+18&&source.score>to.score+8;
+            const bool change=target.score>=42&&target.score>source.score+18&&
+                (russian||(suffix.size()==1&&target.score>=to.score+4));
+            if(!indexed&&!(punctuation&&stem.size()>=5&&(keep||change)))continue;
+            sample=stem;
+            from=source;
+            to=target;
+            if(russian||punctuation)token=stem;
+            break;
+        }
     }
     hit.length=token.size();
     hit.decision=sample.empty()||(!std::any_of(sample.begin(),sample.end(),en)&&
@@ -195,15 +211,8 @@ inline Edit scanRange(const std::wstring &s){
         }
         return {s.size()-left,std::move(out),false,target};
     }
-    // Preserve the explicit single-token fallback for unknown words.
-    if(count){
-        const auto &t=tokens[0];
-        if(t.decision==Guess::unsure){
-            auto out=s.substr(t.begin);
-            convertInPlace(out.data(),t.length);
-            return {s.size()-t.begin,std::move(out),false,1-t.language};
-        }
-    }
+    // Ambiguous tokens require an explicit selection. The hotkey alone
+    // must not force a plausible original or an acronym into another script.
     return {};
 }
 struct Recent {
