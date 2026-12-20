@@ -10,13 +10,21 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build universal application and check layout engine
         run: |
+          KEYFLIP_COMPACT_BUILD=0 bash build-mac.sh
+          ditto -c -k --keepParent out/keyflip.app out/keyflip-baseline.zip
+          echo "Baseline executable and archive bytes:"
+          wc -c out/keyflip.app/Contents/MacOS/keyflip out/keyflip-baseline.zip
           bash build-mac.sh
+          echo "Compact executable bytes:"
           clang++ -std=c++17 tests/core.cpp -o out/core-test
           out/core-test
           wc -c out/keyflip.app/Contents/MacOS/keyflip
           du -sk out/keyflip.app
       - name: Package test application
-        run: ditto -c -k --keepParent out/keyflip.app out/keyflip-app.zip
+        run: |
+          ditto -c -k --keepParent out/keyflip.app out/keyflip-app.zip
+          echo "Compact archive bytes:"
+          wc -c out/keyflip-app.zip
       - uses: actions/upload-artifact@v4
         with:
           name: KeyFlip-Mac-Test
